@@ -4,23 +4,40 @@
 
 > 赛事统一话题：`#嘉立创EDA AI生态热身赛`
 
-## 2027-01-01（Day 1：立项调研、核心可行性验证与工程骨架）
+## 2027-01-01（Day 1：立项调研、可行性验证、核心引擎与测试套件落地）
 
-### 完成事项
-- 核对官方比赛规则（官网 `https://oshwhub.com/activities/ai-hardware-tool-ecosystem` 与官方公众号原文）：
-  - 报名与提交窗口精确截止为北京时间 **2027-02-12 00:00**（接口字段 `2027-02-11T16:00:00Z`）；
-  - 作品须赛事期间新立项，GitHub 公开仓库，中文 README、目标验收表、≥3 个可运行测试案例、演示视频；
-  - README 与演示视频简介均须完整保留话题 `#嘉立创EDA AI生态热身赛`；
-  - AI 评审逐项对照立项目标与运行证据，核心目标达成且加权完成度 ≥80%；
-  - 报名立项需人工审核，审核通过后才开放作品提交（`work_submittable`）。
-- 竞品与官方工具调研：
-  - 官方已有只读审查 skill（明确禁止修改工程）；许愿式从零画板与通用 ECO 赛道拥挤；
-  - 第三方公开汇总 652 个项目中，「画 PCB 时人选中连线 → 在原生画布上实时指导怎么连 → 边画边纠偏」定位与现有教学/审查项目有清晰差异。
-- 在本机嘉立创EDA专业版 **4.1.148** 沙箱会话（headless，使用临时目录副本，不碰用户原工程）实测验证：
-  - `open --path ... --headless true`、`invoke --code-file -`（stdin 传 JS，~38ms 往返）、`getRatlines` 返回飞线起止焊盘 ID 与坐标；
-  - `EPCB_MouseEventType.SELECTED` / `CLEAR_SELECTED` 原生选中事件、`pcb_Event` 图元事件、`fetch` 回调本地服务、`globalThis` 跨调用持久化可用；
-  - 非铜丝印层（layer 3）在激活层为顶层铜（layer 1）时可清晰叠加粗折线、圆环和中文标签在红色铺铜上方，叠加前后与清理后 `pcb_Net.getNetlist()` **完全一致**，删除后残留为 **0**。
-- 初始化 Python 项目骨架、共享数据模型 `src/tracecoach/model.py`、MIT License、GitHub Actions CI 配置。
+### 1. 比赛规则与竞品调研（均有真实网页/接口依据）
+- 核对官方赛事页与公众号原文：
+  - 报名与提交精确截止为北京时间 **2027-02-12 00:00**（接口字段 `2027-02-11T16:00:00.000Z`）；
+  - 作品须赛事期间新立项，GitHub 公开仓库，中文 README、目标验收表、≥3 个可运行测试案例（写清安装步骤、运行命令、预期结果）、公开演示视频；
+  - README 与视频简介须完整保留 `#嘉立创EDA AI生态热身赛`；
+  - 立项人工审核通过后才开放作品提交；AI 评审核验核心目标达成与加权完成度 ≥80%。
+- 竞品扫描（第三方公开汇总站 652 个项目 + 相邻项目 README 原文）：许愿式从零画板与通用 ECO 拥挤；官方 `easyeda-schematic-review-skill` 明确只读不改图；`pcb-beginner-coach` 在浏览器 HTML 教学且布完线才查走线；Pado 为手输 mil 阈值检查浮窗。**「画线前/画线中选中即教、原生画布叠加指导与纠偏」定位清晰且与现有项目有实质差异**。
+- 方向由用户拍板：做「画 PCB 时选中某根连线/引脚，Agent 在窗口里讲怎么连，并在屏幕上给出指导」的交互式指导 Agent；报名模型厂商与目标简述在官网报名表预填（实名信息由本人填写后提交）。
 
-### 进行中
-- 并行开发四大核心模块：`.eprj3` 离线解析与拓扑分析、几何路径与载流指导/手画检查器、嘉立创 CLI 画布桥接、原创 `.eprj3` 测试工程生成与多模型 LLM 适配器。
+### 2. 仓库与工程底座
+- 今天 16:52（北京时间）创建 GitHub 公开仓库 https://github.com/14790897/trace-coach ，当天持续推送多次提交。
+- 纯 Python 标准库（核心零第三方依赖）模块化代码结构，共享数据契约 `model.py`。
+- 通过官方 `lceda-pro` 客户端 API 生成两个原创 `.eprj3` 工程 `sensor_node_good` 与 `sensor_node_faults`（12 个器件、87 个 PCB 焊盘、30+ 真实飞线），附 ground-truth `manifest.json`。
+
+### 3. 各模块完成与测试结果（真实命令实跑）
+- 离线 `.eprj3` 解析与拓扑（`eprj3/`）：V3 日志 ticket 重放、墓碑剔除、空间哈希连通并查、电源 `Global Net Name`、导线 `ATTR(NET)`、`.epcb2` 封装焊盘几何与离线 MST 飞线、电路角色拓扑。
+  - 修复实测 bug：离线 `PAD_NET` 第 4 项为封装模板内部 ID（跨器件复用 `'e8'`），已改为 `compId:pin:templateId` 保证板级唯一，并加唯一性回归测试。
+- 几何与策略引擎（`pcb/`、`guidance/`）：IPC-2221 载流线宽、网格 A* 避障路由（加入器件本体障碍盒与长段自适应网格，避免路线横穿 U1 芯片本体）、途经电容航点、策略 schema 白名单护栏、本地安全告警保底（LLM 输出不得删除）、手画走线检查器（`thin_track`/`short_risk`/`bypasses_decoupling`/`enters_keepout`/`acute_angle`）。
+- 嘉立创 CLI 桥（`eda/`）：`LcedaCli`、`EdaSession`、`scripts.py` 与 `overlay.py`（闭环 `zoomTo` 缩放、标签防重叠与避线排版、非铜层叠加前后网表一致性校验、按差集幂等撤销）。
+- LLM 多厂商适配器（`llm/`）：OpenAI 兼容（`response_format` 400 自动去参重试）、Anthropic Messages、Codex CLI（隔离 `cc-switch` 环境变量），密钥脱敏、超时/非 JSON 分类异常。
+- 测试：
+  - 离线 T1–T4 共 **119 个用例全部 PASS**；
+  - 在线真实客户端 L1 **5 个用例全部 PASS**（含快照/选中/事件/叠加网表不变/截图/Coach/落铜撤销回退/用户会话保护与原工程哈希不变）；
+  - `scripts/demo_capture.py` 成功在真实客户端生成 `demo_01_guidance_500ma.png`、`demo_02_guidance_2000ma.png`、`demo_03_inspect_feedback.png` 及证据 JSON。
+- 踩坑笔记已整理：[docs/cli-verified-notes.md](docs/cli-verified-notes.md)（如 `setLayerVisible` 第二参、`navigateToRegion` 不缩放、合并后新 ID 导致幽灵 ID 批量删除静默失败等）。
+
+### 4. 过程中的意外与教训（如实记录）
+- 下午同时并行跑 4 个模块 agent 时，多个 agent 各自开了大量嘉立创 headless/可见探针会话，机器内存占用一度升至 88%（仅剩约 3.8GB 可用），随后 EasyEDA 主进程的所有渲染窗口（含用户开着的两个 GUI 窗口）退出，仅剩无窗口主进程外壳。
+  - 已核实磁盘上用户的 EDA 工程源文件修改时间均未变化（今天 11:40 与昨晚 23:15，均早于本次开发）；我们未对用户 `origin=user` 会话执行任何 close/abort 命令，所有写操作均只在临时副本。
+  - 复盘整改：**后续所有嘉立创客户端测试严格串行单会话执行，finally 只关闭自己创建的会话，不在本机内存紧张时并行开多个 Electron 窗口**；相关资源纪律已写入 `docs/cli-verified-notes.md` 第 5 节。
+
+### 5. 下一步（M2–M3）
+- 落地正式交互指导窗口 `src/tracecoach/ui/server.py`（浏览器窗口展示选中信息、拓扑原因讲解、电流滑块、落铜/撤销/检查按钮、SVG 局部图）与 `selected` / 图元事件自动跟随选中。
+- 离线原理图网表与客户端 `sch_Netlist.getNetlist` 逐脚交叉核验；正常板/故障板的 I²C 与 CC 场景加入画布选中指导演示。
+- 合并后合并原工程哈希校验、更多正常/异常测试场景入 CI。

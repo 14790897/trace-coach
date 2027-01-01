@@ -4,50 +4,165 @@
 
 #嘉立创EDA AI生态热身赛
 
-- 参赛赛道：**AI Agent 赛道**（作品形式：独立 Agent —— 本地交互窗口 + 嘉立创EDA 原生画布实时指导）
-- 参赛仓库：赛事期间新立项创建的公开 GitHub 仓库，按里程碑持续提交真实代码与开发日志（见 [DEVLOG.md](DEVLOG.md)）
-- 开源许可：MIT License
+- **参赛赛道**：AI Agent 赛道（作品形式：独立 Agent —— 本地交互指导窗口 + 嘉立创EDA 原生画布实时叠加指导）
+- **GitHub 仓库**：https://github.com/14790897/trace-coach （2027-01-01 赛事期间新建公开仓库）
+- **开源许可**：MIT License
+- **开发记录**：从启动第一天起的真实连续提交见 Git 历史、PR 记录与 [DEVLOG.md](DEVLOG.md)；里程碑计划见 [ROADMAP.md](ROADMAP.md)
+- **目标验收表**：[docs/目标验收表.md](docs/目标验收表.md)
 
-> 当前状态：项目立项与核心引擎开发进行中，持续提交记录见 Git 历史与 [DEVLOG.md](DEVLOG.md)。完整安装步骤、运行命令、测试案例预期结果与目标验收表将随里程碑同步更新并附实测证据。
+---
 
-## 它解决什么问题
+## 一、项目要解决的真实问题
 
-很多工程师和新手用嘉立创EDA 画完原理图后，面对满屏 PCB 飞线不知道「这根线该怎么连」：
+很多工程师和硬件新手用嘉立创EDA 画完原理图后，面对 PCB 上的飞线不知道「这根线到底该怎么连」：
 
-- 电源线看着连通了，但绕开了去耦电容、线宽太细，或者从开关电源 SW 高频节点旁穿过；
-- 不知道电流应该「先经过去耦电容，再进芯片电源脚」这样的先后次序；
-- 只有 ERC/DRC 通过 ≠ 电气与 Layout 合理：Type-C CC 少一颗下拉、I²C 上拉挂错电压轨，DRC 都不会拦你。
+- 电源线看似连通了，但**绕开了去耦电容**（未先经过电容再进芯片电源脚）、线宽载流不够、绕远增大回路面积；
+- Type-C 的 CC 脚漏接 `5.1kΩ` 下拉、I²C 上拉电阻接到了 `5V` 而主控 IO 是 3.3V——这些**原理图电气意图层面的问题，DRC/ERC 不会报**；
+- 不知道当前选中这根线应该先连谁、走多宽、避开哪片区域。
 
-现有方案要么是「AI 自己画、人旁边看」，要么是「布完线后出一张离线报告」。**TraceCoach 反过来：人动手画，AI 在嘉立创原生 PCB 画布上实时教你怎么连、画错当场纠偏。**
+**现有工具的缺口**（截至 2027-01-01 对官方扩展/Skill 与赛事公开项目的调研）：
 
-## 核心体验
+| 方案类型 | 代表 | 主要方式 | 与 TraceCoach 的差异 |
+| --- | --- | --- | --- |
+| 官方原理图审查 Skill | `easyeda-schematic-review-skill` | 只读解析 `.enet`/CLI 出 HTML 报告，明确禁止修改工程 | TraceCoach 主战场是**画线前/画线中**的原生画布实时引导，不是事后报告 |
+| 新手教学 Coach Skill | `pcb-beginner-coach` 等 | 外部离线 HTML 教学页；布完线（`tracks>0`）后才查走线 | TraceCoach **直接在嘉立创原生画布上**画图并跟着你的手画线纠偏 |
+| 阈值检查浮窗扩展 | Pado 等 | 手输 mil 阈值查线宽/边距违规、卡片定位 | TraceCoach **选中一根线即触发**，结合 `.eprj3` 电路拓扑（去耦归属、上拉电压轨、CC 下拉）讲清怎么连与为什么 |
+| 自动画板 Agent | Magpie、许愿式画板 Skill 等 | AI 自己画，人旁观 | TraceCoach 是**人主笔、AI 教练**：你画，它教；它只在你确认时帮你落铜，且可精确撤销 |
 
-1. **选中即触发**：在嘉立创EDA 的 PCB 画布上点选一根飞线（ratsnest）、一个引脚焊盘或一段已画走线。
-2. **屏幕上直接给指导**：
-   - 原生画布叠加推荐路径走廊与箭头、起点/途经/终点定位圈、①②③ 先后顺序（如先去 C4 去耦电容、再到 U1 电源脚）、建议线宽（按负载电流实时计算）和禁走区域框；
-   - 叠加图形画在非铜层（丝印/文档层临时图元），实测 **不修改 PCB 网表、不进生产 Gerber**，一键或取消选中即清除干净；
-   - 旁边交互窗口同步用大白话解释**为什么这样连**（来自 `.eprj3` 原理图拓扑：去耦归属、电源轨电压、上拉电阻位置、CC 下拉等），并提供调参滑块（负载电流）与操作按钮。
-3. **边画边纠偏**：你每画下一段走线，Agent 检查这段线的线宽/载流、是否绕过去耦电容直连、是否闯入禁走区、有无短路风险，并在画布上给出「OK」或问题标记与修正路径。支持「帮我落这一段铜」与「撤销」。
-4. **LLM 不碰坐标**：大模型只负责电路策略建议与自然语言讲解（严格 JSON + 白名单校验 + 安全告警保底），精确路径坐标、避障、线宽由确定性几何引擎计算。无网络或未配 Key 时自动使用本地规则引擎，功能完整可用。
-5. **多模型厂商实测**：同一版本、同一组任务卡横向实测多家模型厂商，记录模型名称与版本、样例、预期结果和运行命令。
+## 二、核心工作方式与架构
 
-## 实质接入嘉立创EDA
+```text
+用户鼠标选中飞线 / 引脚焊盘 / 走线段（或调用方指定目标）
+        │
+        ▼
+┌──────────────────────────────────────────────────────────────┐
+│ .eprj3 离线解析器（纯 Python 标准库）                          │
+│  • V3 日志流重放（ticket 最大者胜 / client 决胜 / 墓碑剔除）     │
+│  • 内嵌 SYMBOL 引脚坐标旋转/镜像变换、导线 ATTR(NET) 网络名       │
+│  • 电源符号 Global Net Name、器件 Value/立创 C 编号             │
+│  • 电路拓扑：去耦电容归属与距离排序、上拉电阻与电压轨、CC 下拉、SW │ │
+└──────────────┬───────────────────────────────────────────────┘
+               │ TopologyInfo / 电路上下文
+               ▼
+┌───────────────────────────┐    ┌──────────────────────────────┐
+│ 可选 LLM 策略顾问（多厂商）│ →  │ 确定性策略校验与护栏 schema    │
+│ 只输出结构化布线策略 JSON  │    │ 白名单器件校验 + 本地安全告警保底│
+└───────────────────────────┘    └──────────────┬───────────────┘
+                                                │ StrategySpec
+                                                ▼
+                     ┌────────────────────────────────────────────┐
+                     │ 确定性几何引擎（纯标准库，零第三方依赖）      │
+                     │  • IPC-2221 载流线宽与过孔估算              │
+                     │  • 网格 A* 避障路径（异网焊盘/走线/器件本体/禁走区）│
+                     │  • 手画走线检查器（细线/绕电容/短路/禁走区） │
+                     └─────────────────────┬──────────────────────┘
+                                           │ GuidancePlan / InspectReport
+                                           ▼
+┌──────────────────────────────────────────────────────────────┐
+│ 嘉立创EDA CLI 桥（lceda-pro open / invoke / session）          │
+│  • 在画布非铜丝印层绘制走廊、箭头、圆环、步骤文字（文字防重叠）  │
+│  • 叠加前后 pcb_Net.getNetlist() 逐字比对 → 保证电气零影响      │
+│  • apply_plan 命令组落铜、按 ID 差集精确撤销、清除 0 残留       │
+│  • getRatlines 真实飞线、selection 选中解析、PCB_Event 事件推送 │
+└──────────────────────────────────────────────────────────────┘
+```
 
-| 接入面 | 具体方式 |
-| --- | --- |
-| 嘉立创EDA CLI（`lceda-pro`） | `doctor` 环境探测、`open` 打开工程会话（支持 headless 与可见窗口）、`session list/close` 安全管理自有会话、`invoke` 调用官方扩展 API、`format validate` 格式校验 |
-| 编辑器扩展 API（经 CLI invoke） | `PCB_Document.getRatlines` 读真实飞线、`pcb_SelectControl` 选中与高亮、`PCB_Event` 选中/图元事件、`PCB_PrimitivePolyline`/`PCB_PrimitiveString` 非铜层叠加、`beginCommandGroup`/`undoLastCommandGroup` 落铜与撤销、`pcb_Drc.checkDetailed` DRC 复核、`getCurrentRenderedAreaImage` 画布截图 |
-| `.eprj3` 工程文件 | 直接读取 `.eprj3` JSON 索引 + `.esch2` / `.epcb2` V3 日志记录流（含 ticket 最终一致性重放与 `""` 墓碑剔除），离线提取原理图网表、器件参数/立创编号、去耦拓扑与 PCB 几何，离线也能跑测试 |
+**设计原则**：大模型只负责电路策略与自然语言讲解（严格 JSON + 器件白名单校验 + 本地安全告警保底），**从不让模型直接生成导线坐标或自由执行代码**；模型超时、返回非 JSON 或提出跨网短接建议时，自动拦截并降级到本地确定性规则引擎。
 
-## 目录结构（模块化设计）
+## 三、安装与环境要求
 
-- `src/tracecoach/model.py` — 共享数据契约（纯标准库 dataclass）
-- `src/tracecoach/eprj3/` — `.eprj3` / `.esch2` / `.epcb2` 解析与电路拓扑分析
-- `src/tracecoach/pcb/` — 载流线宽估算、几何避障路径规划、手画走线检查器
-- `src/tracecoach/guidance/` — 策略校验护栏、本地规则库、LLM+确定性几何主编排器
-- `src/tracecoach/eda/` — `lceda-pro` CLI 客户端、画布叠加/选中/落铜/撤销桥接
-- `src/tracecoach/llm/` — 多厂商模型适配器（OpenAI 兼容 / Anthropic / Codex CLI）
-- `src/tracecoach/ui/` — 本地交互窗口（零构建依赖）
-- `examples/fixtures/` — 原创设计并由嘉立创EDA 客户端生成的 `.eprj3` 测试工程
-- `tests/` — 可运行测试案例
-- `docs/` — 目标验收表、架构说明、模型兼容性实测记录
+| 使用方式 | 依赖要求 | 说明 |
+| --- | --- | --- |
+| **离线解析 / 几何 / 检查 / 护栏全部测试（T1–T4）** | 仅 **Python 3.10+**（标准库，**零第三方 pip 依赖**） | 评委机器不装嘉立创EDA、不联网也能一键跑通 |
+| **在线画布集成测试与演示（L1、demo_capture）** | **嘉立创EDA 专业版桌面客户端 ≥ 4.1.70**（内置 `lceda-pro` CLI），本机实测版本 **4.1.148.7025a4ca** | 工具会自动查找 PATH 或 `C:\Program Files\lceda-pro\lceda-pro.exe`，也可用环境变量 `TRACECOACH_LCEDA_CLI` 指定路径 |
+| **多厂商模型实测（M4 进行中）** | 对应厂商 API Key（环境变量读取） | Key 只从环境变量或显式参数读取，代码与日志自动脱敏，绝不写入仓库 |
+
+克隆仓库（无需 `pip install` 即可直接运行脚本）：
+
+```powershell
+git clone https://github.com/14790897/trace-coach.git
+cd trace-coach
+```
+
+如需以命令行包形式安装（可选）：
+
+```powershell
+python -m pip install -e .
+```
+
+## 四、可运行测试案例（≥3 个，本仓库提供 5 组、100+ 测试用例）
+
+所有测试脚本内部均会自动把 `src/` 加入 `sys.path`，因此**在仓库根目录直接执行下面命令即可**。
+
+### 一键运行全部测试并生成报告
+
+```powershell
+# 只跑离线测试（无嘉立创环境即可）
+python scripts/run_cases.py --mode offline
+
+# 离线 + 在线（本机装有嘉立创EDA专业版时）
+python scripts/run_cases.py --mode all
+```
+
+运行后会在 `reports/` 下生成 `test-report-<mode>.json` 和 `test-report-<mode>.md`（含每组 PASS/FAIL、耗时、测试统计数和预期结果）。
+
+### 分组运行命令与预期结果
+
+| 编号 | 测试案例 | 运行命令 | 是否需要嘉立创 | 预期结果（本机实测） |
+| --- | --- | --- | --- | --- |
+| **T1** | `.eprj3` V3 日志重放与解析单测 | `python tests/test_eprj3_parser.py` | 否 | `Ran 24 tests` → **OK**（24 项通过；覆盖 ticket 覆盖、墓碑剔除、旋转变换、跨线同名合并、离线飞线等） |
+| **T2** | 真实客户端生成工程的正常/故障对照测试 | `python tests/test_real_fixtures.py` | 否 | `Ran 11 tests` → **OK**（11 项通过：正常板 0 误报；故障板准确报出 `R2` 接到 `5V` 上拉与 `CC2` 缺 `5.1kΩ` 下拉；离线电源指导命中近端电容 `C4`；87 个焊盘 ID 唯一） |
+| **T3** | 几何路由、载流线宽、LLM 护栏与手画检查单测 | `python -m unittest tests.test_guidance tests.test_inspector tests.test_llm_offline tests.test_id_undo` | 否 | 61 项全部 **OK**（电流增大线宽单调增大、路径绕开异网障碍、LLM 输出非法/超时时自动回退且本地安全告警不被删、API Key 脱敏、撤销差集幂等） |
+| **T4** | CLI 封装、安全护栏与叠加防重叠单测 | `python tests/test_eda_offline.py` | 否 | 23 项全部 **OK**（非本实例会话拒绝关闭、origin=user 保护、叠加无 NaN、标签互不重叠） |
+| **L1** | **在线嘉立创 CLI 端到端集成测试** | PowerShell：`$env:TRACECOACH_LIVE_EDA="1"; python tests/test_live_eda_cli.py`<br>bash：`TRACECOACH_LIVE_EDA=1 python tests/test_live_eda_cli.py` | **是** | 5 项全部 **OK**（约 50–70s：在 `sensor_node_good` 的**临时副本**上完成：①快照与选中 3V3 飞线 ②画布叠加网表零变化且截图 >10KB ③Coach 方案集成 ④落铜→回读增加→撤销回退 ⑤会话关闭、不碰用户会话、原工程哈希不变） |
+
+> 未设置 `TRACECOACH_LIVE_EDA=1` 直接运行 `test_live_eda_cli.py` 时，会自动跳过在线项而不会报错（方便 CI 与无客户端机器直接跑全量 `unittest discover`）。
+
+### 在线画布指导与纠偏证据采集脚本
+
+想直接在自己的嘉立创EDA里生成一组可见画布截图证据，运行（只在临时目录副本上操作，关闭自己开的会话）：
+
+```powershell
+python scripts/demo_capture.py
+```
+
+生成 `docs/images/demo_01_guidance_500ma.png`、`demo_02_guidance_2000ma.png`、`demo_03_inspect_feedback.png` 及 `demo_evidence.json`。
+
+## 五、真实运行效果（嘉立创EDA 4.1.148 实拍画布）
+
+以下三张图全部由 `scripts/demo_capture.py` 通过 `lceda-pro` CLI 在真实客户端中渲染采集，测试工程为仓库内自带原创 `.eprj3` 工程 `examples/fixtures/sensor_node_good` 的临时副本：
+
+### 1. 选中电源连接 → 先去耦电容 C4 再进 U1.24（500mA 负载）
+画布叠加层画出从 `U2` 电源端绕开 U1 本体、途经近端去耦电容 `C4` 再到 `U1.24` 的路径、圆环、箭头、①②③ 步骤与 `W>=20mil` 线宽标签：
+
+![500mA 画布实时指导](docs/images/demo_01_guidance_500ma.png)
+
+### 2. 条件变化：负载电流调至 2000mA → 线宽建议自动加粗为 ≥110mil 并重画
+拖动电流参数后，按 IPC-2221 载流估算的推荐线宽从 `20mil` 增大到 `110mil`，画布上的 `W>=110mil` 标注同步更新（电流单调增大→线宽单调增大）：
+
+![2000mA 画布实时指导](docs/images/demo_02_guidance_2000ma.png)
+
+### 3. 异常/画错处理：手画 8mil 细线且绕开去耦电容 C4 → 画布标叉与文字指出原因
+用户手画走线被检查器判为 `fail`：检出 `thin_track`（线宽仅 8mil 不满足载流要求）与 `bypasses_decoupling`（`未经过 C4 焊盘`），画布直接在出错位置打叉并标注：
+
+![手画错误走线检查反馈](docs/images/demo_03_inspect_feedback.png)
+
+## 六、原创测试工程说明（许可干净、来源可追溯）
+
+`examples/fixtures/` 下的两个工程由脚本 `scripts/build_fixtures.py` **调用嘉立创客户端官方 API** 放置真实立创器件（按 C 编号检索）、连线、同步 PCB 并落盘生成，电路为我们自行设计的测试电路（MIT 许可）：
+
+- `sensor_node_good`：正确参考板（USB-C CC1/CC2 各 5.1kΩ 下拉、I²C 4.7kΩ 上拉到 `3V3`、LDO `ME6211C33M5G` 供 `3V3`、去耦电容 `C4` 贴近 MCU 电源脚、`C5` 放在远角）；
+- `sensor_node_faults`：故障注入变体板，与正常板仅 3 处差异——`R2/R3` 的 I²C 上拉改接到 `5V`、CC2 下拉电阻 `R5` 脱离 `CC2` 网络（CC2 缺下拉）；
+- 预期真值记录在 `examples/fixtures/manifest.json`。
+
+## 七、已核实的嘉立创 4.1.148 CLI / API 使用要点（踩坑记录）
+
+我们在真实客户端上逐条实测验证了一批 CLI 与扩展 API 行为，整理在 [docs/cli-verified-notes.md](docs/cli-verified-notes.md)，供社区开发者参考（例如 `--code-file` 用 `.js` 后缀会走模块加载报错而 stdin `-` 最稳、`setLayerVisible` 第二参是「隐藏其它层」、`navigateToRegion` 只画探针框不缩放、焊盘 `create` 返回临时 ID 合并后需按差集撤销等）。
+
+## 八、当前进度与后续里程碑
+
+当前处于 **Day 1–M1/M2 阶段**：离线 `.eprj3` 解析与拓扑、几何指导与手画检查、LLM 护栏与多协议适配器、嘉立创 CLI 画布桥接已跑通并通过上述测试；**正式交互窗口模块封装（`ui/`）、实时自动跟随纠错联调、多厂商真实 API 横测和演示视频正在按 [ROADMAP.md](ROADMAP.md) 分周推进**，各项完成度与证据链接以 [docs/目标验收表.md](docs/目标验收表.md) 为准，绝不虚报未完成项。
+
+演示视频将在完成后发布到可公开访问平台，并在本节补充视频链接；视频简介与本 README 均保留统一参赛话题：
+
+#嘉立创EDA AI生态热身赛

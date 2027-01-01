@@ -39,10 +39,11 @@ CASE_GROUPS = [
         "cmd": [
             sys.executable, "-m", "unittest",
             "tests.test_guidance", "tests.test_inspector",
-            "tests.test_llm_offline", "tests.test_id_undo", "-v",
+            "tests.test_llm_offline", "tests.test_id_undo",
+            "tests.test_pad_peer_guidance", "-v",
         ],
         "needs_eda": False,
-        "expected": "全部用例 OK（载流线宽单调、异网障碍规避、去耦途经、I2C/CC 安全告警不被 LLM 抹掉、超时/非法输出自动降级、密钥脱敏）",
+        "expected": "全部用例 OK（载流线宽单调、异网障碍规避、去耦途经、单引脚自动找同网飞线对端、I2C/CC 安全告警不被 LLM 抹掉、超时/非法输出自动降级、密钥脱敏）",
     },
     {
         "id": "T4",

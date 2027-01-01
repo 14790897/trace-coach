@@ -106,6 +106,23 @@ python scripts/run_cases.py --mode all
 
 运行后会在 `reports/` 下生成 `test-report-<mode>.json` 和 `test-report-<mode>.md`（含每组 PASS/FAIL、耗时、测试统计数和预期结果）。
 
+### 启动交互指导窗口（`ui` 子命令，运行方式）
+
+```powershell
+# 方式 1：纯离线模式（无需嘉立创EDA、零第三方 pip 依赖，本地规则引擎 + SVG 画布演示）
+python src/tracecoach/cli.py ui --project examples/fixtures/sensor_node_good --offline-only
+
+# 方式 2：在线联动嘉立创画布（本机安装嘉立创EDA专业版，打开可见客户端并实时在画布叠加指导）
+python src/tracecoach/cli.py ui --project examples/fixtures/sensor_node_good --no-headless
+
+# 查看电路缺陷告警演示（仅 3 处差异的故障板：R2/R3 上拉到 5V、CC2 缺 5.1kΩ 下拉）
+python src/tracecoach/cli.py ui --project examples/fixtures/sensor_node_faults --offline-only
+```
+
+- 启动后自动在浏览器打开 `http://127.0.0.1:<port>`；勾选「自动跟随」后，在嘉立创画布上用鼠标点击焊盘/走线，即可自动识别网络、给出推荐线宽与去耦/安全讲解，并把推荐走廊画到嘉立创画布上。
+- **安全沙箱**：live 模式默认把工程复制到临时目录副本再打开（除非显式传 `--in-place`），绝不改动原工程文件；「帮我落这一段铜」仅在临时副本落铜，可点「撤销上一步」按 ID 差集精确回退；画布叠加画在非铜层（顶层丝印层 3），叠加前后 `pcb_Net.getNetlist()` 逐字相等，不进入 Gerber。
+- 命令行单次生成指导（无需 GUI）：`python src/tracecoach/cli.py guide --project examples/fixtures/sensor_node_good --net 3V3 --current-ma 500`。
+
 ### 分组运行命令与预期结果
 
 | 编号 | 测试案例 | 运行命令 | 是否需要嘉立创 | 预期结果（本机实测） |

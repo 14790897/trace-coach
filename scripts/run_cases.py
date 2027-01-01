@@ -52,6 +52,13 @@ CASE_GROUPS = [
         "expected": "全部用例 OK（非本实例会话拒绝关闭、叠加形状无 NaN、标签互不重叠）",
     },
     {
+        "id": "T5",
+        "name": "交互窗口 CoachApp、HTTP 路由安全与 CLI 入口离线测试",
+        "cmd": [sys.executable, "tests/test_ui_server.py"],
+        "needs_eda": False,
+        "expected": "25 项全部 OK（离线模式完整交互、500→2000mA 线宽变化、模拟画错检查、落铜/虚拟撤销、路由防目录穿越、CLI doctor/inspect/guide 输出正确、原工程哈希不变）",
+    },
+    {
         "id": "L1",
         "name": "在线嘉立创 CLI 端到端集成测试（真实客户端）",
         "cmd": [sys.executable, "tests/test_live_eda_cli.py"],

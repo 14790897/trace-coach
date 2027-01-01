@@ -37,7 +37,15 @@
   - 已核实磁盘上用户的 EDA 工程源文件修改时间均未变化（今天 11:40 与昨晚 23:15，均早于本次开发）；我们未对用户 `origin=user` 会话执行任何 close/abort 命令，所有写操作均只在临时副本。
   - 复盘整改：**后续所有嘉立创客户端测试严格串行单会话执行，finally 只关闭自己创建的会话，不在本机内存紧张时并行开多个 Electron 窗口**；相关资源纪律已写入 `docs/cli-verified-notes.md` 第 5 节。
 
-### 5. 下一步（M2–M3）
+### 5. 晚间追加实测成果（2027-01-01 19 时前后，真实运行）
+- 完成交互窗口 `src/tracecoach/ui/server.py` 与零构建 ES Module 前端（离线演示模式 + 在线画布联动模式）及统一入口 `src/tracecoach/cli.py`（`doctor`/`inspect`/`guide`/`ui`）。新增 `tests/test_ui_server.py` **25 项离线测试全过**，全仓离线测试达到 **144 项**（GitHub Actions 3.10/3.12 CI 全绿）。在线 `CoachApp`（`headless=False` 可见窗口）冒烟实测通过：选 `3V3` 自动推荐途经 `C4`、截图 313KB、模拟画错返回 `fail`、会话正常关闭。
+- 完成多模型厂商真实横测 `scripts/bench_models.py`（同一作品 commit、同一组 4 个任务样例指纹、每样例仅调用模型一次同时统计裸输出与护栏后结果）：
+  - 4 家全部通过：**Moonshot `kimi-k3.2-flash`**（裸输出 **3/4** → 护栏后 **4/4**，1 次裸输出不合规被护栏拦截并自动降级兜底，为真实运行的护栏价值证据）、**DeepSeek `deepseek-flash`**（上游 `DeepSeek-V4.1-Flash-1017`，4/4 → 4/4）、**Google `gemini-3-flash-preview`**（4/4 → 4/4）、**OpenAI `gpt-6.3-astra`**（Codex CLI 订阅 OAuth，4/4 → 4/4）。
+  - 记录已落盘 `docs/model-compatibility.md` 与 `docs/benchmark-results.json`（含样例、预期结果、运行命令、模型名与版本，密钥零落盘）。
+  - 备注：Moonshot 模型要求 `temperature=1` 且思考链需足够 `max_tokens`（已在横测 `extra_body` 中处理）；本机 MiniMax 官方直连余额 402、DeepSeek 官方直连余额 402，Anthropic 在聚合网关上游配额 404/429，均未计入通过厂商（不凑数不虚报）。
+- 目标验收表更新：核心目标 G1–G7 全部完成（含 G7 四厂商实测），G9 CI 完成，G8 主体完成（待视频内补充画布鼠标选中自动跟随现场证据），保守核算加权完成度已达 **90%**。
+
+### 6. 下一步（M2–M3）
 - 落地正式交互指导窗口 `src/tracecoach/ui/server.py`（浏览器窗口展示选中信息、拓扑原因讲解、电流滑块、落铜/撤销/检查按钮、SVG 局部图）与 `selected` / 图元事件自动跟随选中。
 - 离线原理图网表与客户端 `sch_Netlist.getNetlist` 逐脚交叉核验；正常板/故障板的 I²C 与 CC 场景加入画布选中指导演示。
 - 合并后合并原工程哈希校验、更多正常/异常测试场景入 CI。

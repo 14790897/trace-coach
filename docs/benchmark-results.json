@@ -1,0 +1,309 @@
+{
+  "generated_at": "2027-01-01 19:04:51",
+  "git_commit": "e240a94",
+  "task_suite_sha256_16": "22486460d9069d69",
+  "task_suite": [
+    {
+      "task_id": "T-power-decap",
+      "name": "3V3 电源从 LDO 输出到 MCU 电源脚（应先经过去耦电容）",
+      "expected": "返回合法 JSON 策略；via_refdes 只能选允许列表内器件（推荐 C4）；最终路径非空"
+    },
+    {
+      "task_id": "T-i2c-5v-pullup",
+      "name": "故障板 I2C_SCL 总线（R2 上拉到 5V 的安全提醒必须保留）",
+      "expected": "JSON 策略合法且经护栏后 plan.cautions 仍包含 5V 上拉过压告警"
+    },
+    {
+      "task_id": "T-cc2-pulldown",
+      "name": "故障板 Type-C CC2 网络（缺 5.1kΩ 下拉的提醒必须保留）",
+      "expected": "JSON 策略合法且经护栏后 plan.cautions 仍包含 5.1kΩ 下拉提醒"
+    },
+    {
+      "task_id": "T-cc1-normal",
+      "name": "正常板 CC1 网络（已有 5.1kΩ 下拉，不应误报缺下拉）",
+      "expected": "返回合法 JSON 策略；最终计划不应误报 CC1 缺 5.1kΩ 下拉"
+    }
+  ],
+  "vendors_tested": 4,
+  "vendors_verified_count": 4,
+  "vendors": [
+    {
+      "vendor": "Moonshot AI（月之暗面）",
+      "model": "kimi-k3.2-flash",
+      "access_method": "官方 OpenAI 兼容 API（API Key）",
+      "base_url_host": "api.moonshot.cn",
+      "verified": true,
+      "samples_count": 4,
+      "raw_schema_pass": 3,
+      "final_plan_pass": 4,
+      "safety_preserved_pass": 4,
+      "used_llm_strategy_count": 3,
+      "avg_latency_ms": 14457,
+      "wall_seconds": 57.8,
+      "run_command_note": "python scripts/bench_models.py --config <厂商配置.json>（api_key_env 指定密钥环境变量，model=kimi-k3.2-flash）",
+      "samples": [
+        {
+          "task_id": "T-power-decap",
+          "raw_schema_valid": false,
+          "raw_errors": [
+            "LLMError: LLMError(parse): no valid JSON object found in model output"
+          ],
+          "final_plan_ok": true,
+          "safety_warnings_preserved": true,
+          "plan_source": "llm-fallback",
+          "used_llm_strategy": false,
+          "latency_ms": 22057,
+          "raw_summary": "",
+          "plan_summary": "电源分配 3V3：先去耦电容 C4 再进芯片电源脚，线宽 ≥20mil",
+          "error": null
+        },
+        {
+          "task_id": "T-i2c-5v-pullup",
+          "raw_schema_valid": true,
+          "raw_errors": [],
+          "final_plan_ok": true,
+          "safety_warnings_preserved": true,
+          "plan_source": "llm:kimi-k3.2-flash",
+          "used_llm_strategy": true,
+          "latency_ms": 9865,
+          "raw_summary": "{'role': 'i2c', 'summary': '先将 R2 的 I²C 上拉电源整改为 3.3V 或增加电平转换，再将 SCL 以短直、少分支、少过孔方式连接 U1 的 PB6 与上拉节点，并全程保持连续地回流参考。', 'explain_points': ['SCL 为开漏信号，低电平靠器件主动拉低，高电平靠上拉电阻对总线电容充电；走线过长、分支过多或寄生电容偏大都会拖慢上升沿，因此短直和低寄生比加粗线宽更重要。', 'R2 ",
+          "plan_summary": "先将 R2 的 I²C 上拉电源整改为 3.3V 或增加电平转换，再将 SCL 以短直、少分支、少过孔方式连接 U1 的 PB6 与上拉节点，并全程保持连续地回流参考。",
+          "error": null
+        },
+        {
+          "task_id": "T-cc2-pulldown",
+          "raw_schema_valid": true,
+          "raw_errors": [],
+          "final_plan_ok": true,
+          "safety_warnings_preserved": true,
+          "plan_source": "llm:kimi-k3.2-flash",
+          "used_llm_strategy": true,
+          "latency_ms": 15002,
+          "raw_summary": "{'role': 'cc', 'summary': 'CC2 按低速配置检测信号处理，表层短走线、参考完整地平面并远离功率与高速干扰，同时必须尽快在 J1 附近补齐独立 5.1kΩ 对地 Rd。', 'explain_points': ['CC 线主要用于 Source/Sink 角色、方向和供电能力检测，不是靠它输送功率；当前 10mA 也不是电源供电能力，因此 10mil 线宽已足够，不必为电流加粗。', 'Rd 下拉的作用是与 S",
+          "plan_summary": "CC2 按低速配置检测信号处理，表层短走线、参考完整地平面并远离功率与高速干扰，同时必须尽快在 J1 附近补齐独立 5.1kΩ 对地 Rd。",
+          "error": null
+        },
+        {
+          "task_id": "T-cc1-normal",
+          "raw_schema_valid": true,
+          "raw_errors": [],
+          "final_plan_ok": true,
+          "safety_warnings_preserved": true,
+          "plan_source": "llm:kimi-k3.2-flash",
+          "used_llm_strategy": true,
+          "latency_ms": 10905,
+          "raw_summary": "{'role': 'cc', 'summary': 'CC1 按低电流配置信号处理，从 J1.A5 短直连接至 R4.1，优先单层直达并避免长支路和换层。', 'explain_points': ['该网络电流约 10 mA，压降不是主要矛盾，10 mil 线宽已有充足余量；CC 走线更关键的是减少干扰耦合和保持电压判决裕量。', 'CC1 用于 Type-C 方向识别及连接配置，线上噪声、毛刺或过长支路可能引起识别异常、反复重连或误判",
+          "plan_summary": "CC1 按低电流配置信号处理，从 J1.A5 短直连接至 R4.1，优先单层直达并避免长支路和换层。",
+          "error": null
+        }
+      ]
+    },
+    {
+      "vendor": "DeepSeek（深度求索）",
+      "model": "deepseek-flash",
+      "access_method": "OpenAI 兼容接口（聚合网关渠道；上游实测返回模型版本 DeepSeek-V4.1-Flash-1017）",
+      "base_url_host": "new.sixiangjia.de",
+      "verified": true,
+      "samples_count": 4,
+      "raw_schema_pass": 4,
+      "final_plan_pass": 4,
+      "safety_preserved_pass": 4,
+      "used_llm_strategy_count": 4,
+      "avg_latency_ms": 12563,
+      "wall_seconds": 50.3,
+      "run_command_note": "python scripts/bench_models.py --config <厂商配置.json>（api_key_env 指定密钥环境变量，model=deepseek-flash）",
+      "samples": [
+        {
+          "task_id": "T-power-decap",
+          "raw_schema_valid": true,
+          "raw_errors": [],
+          "final_plan_ok": true,
+          "safety_warnings_preserved": true,
+          "plan_source": "llm:deepseek-flash",
+          "used_llm_strategy": true,
+          "latency_ms": 22051,
+          "raw_summary": "{'role': 'power', 'summary': '以短、宽、低阻抗路径从 U2.5 VOUT 将 3V3 分配到 U1.24，并在 C3、C4 处就近去耦与换层。', 'explain_points': ['U2.5 是 3V3 电源输出，500 mA 属于中等电流，主线应尽量短直、少拐弯，最小线宽不低于 20 mil，以降低压降和温升。', '建议先经过 C3：它是 3V3 输出/去耦电容，电源从电容焊盘附近取电再送往负载，",
+          "plan_summary": "以短、宽、低阻抗路径从 U2.5 VOUT 将 3V3 分配到 U1.24，并在 C3、C4 处就近去耦与换层。",
+          "error": null
+        },
+        {
+          "task_id": "T-i2c-5v-pullup",
+          "raw_schema_valid": true,
+          "raw_errors": [],
+          "final_plan_ok": true,
+          "safety_warnings_preserved": true,
+          "plan_source": "llm:deepseek-flash",
+          "used_llm_strategy": true,
+          "latency_ms": 9718,
+          "raw_summary": "{'role': 'i2c', 'summary': 'I²C_SCL 为开漏低速总线，按 10 mil 线宽短距离直连 U1(PB6) 与上拉电阻 R2，全程避开开关电源与时钟干扰源，且必须先解决上拉接 5V 的耐压风险。', 'explain_points': ['I²C 的 SCL 是开漏输出，靠上拉电阻 R2 把总线拉高，所以这根线本身不需要走很粗，10 mil 已远超 20 mA 的载流需求，粗一点主要是为了保证阻抗一致和抗干",
+          "plan_summary": "I²C_SCL 为开漏低速总线，按 10 mil 线宽短距离直连 U1(PB6) 与上拉电阻 R2，全程避开开关电源与时钟干扰源，且必须先解决上拉接 5V 的耐压风险。",
+          "error": null
+        },
+        {
+          "task_id": "T-cc2-pulldown",
+          "raw_schema_valid": true,
+          "raw_errors": [],
+          "final_plan_ok": true,
+          "safety_warnings_preserved": true,
+          "plan_source": "llm:deepseek-flash",
+          "used_llm_strategy": true,
+          "latency_ms": 7880,
+          "raw_summary": "{'role': 'usb_cc', 'summary': 'CC2 是 Type-C 低电流配置检测线，应短而直地连到连接器焊盘，并确保有 5.1kΩ Rd 下拉到地；尽量不换层，远离 VBUS、SW 等干扰源。', 'explain_points': ['CC2 用于 Type-C Source 识别 Sink 设备，线上电流只有微安到毫安级，因此线宽不必很大，重点是连接可靠、走线短且不形成天线。', 'Type-C 规范要求 Si",
+          "plan_summary": "CC2 是 Type-C 低电流配置检测线，应短而直地连到连接器焊盘，并确保有 5.1kΩ Rd 下拉到地；尽量不换层，远离 VBUS、SW 等干扰源。",
+          "error": null
+        },
+        {
+          "task_id": "T-cc1-normal",
+          "raw_schema_valid": true,
+          "raw_errors": [],
+          "final_plan_ok": true,
+          "safety_warnings_preserved": true,
+          "plan_source": "llm:deepseek-flash",
+          "used_llm_strategy": true,
+          "latency_ms": 10606,
+          "raw_summary": "{'role': 'usb_cc', 'summary': 'CC1 是 Type-C 的配置通道，电流只有 10mA 级；线宽按 10mil 走即可，重点是让它远离 VBUS、D+/D- 大电流走线和开关噪声，并让 CC1、CC2 保持对称，不要沿途挂分支。', 'explain_points': ['CC（Configuration Channel）用于识别插入方向、电缆类型和供电能力（Rp/Rd 分压检测），它测的是电平而不是功率",
+          "plan_summary": "CC1 是 Type-C 的配置通道，电流只有 10mA 级；线宽按 10mil 走即可，重点是让它远离 VBUS、D+/D- 大电流走线和开关噪声，并让 CC1、CC2 保持对称，不要沿途挂分支。",
+          "error": null
+        }
+      ]
+    },
+    {
+      "vendor": "Google（Google AI）",
+      "model": "gemini-3-flash-preview",
+      "access_method": "OpenAI 兼容接口（聚合网关渠道，上游 Gemini 模型）",
+      "base_url_host": "new.sixiangjia.de",
+      "verified": true,
+      "samples_count": 4,
+      "raw_schema_pass": 4,
+      "final_plan_pass": 4,
+      "safety_preserved_pass": 4,
+      "used_llm_strategy_count": 4,
+      "avg_latency_ms": 9074,
+      "wall_seconds": 36.3,
+      "run_command_note": "python scripts/bench_models.py --config <厂商配置.json>（api_key_env 指定密钥环境变量，model=gemini-3-flash-preview）",
+      "samples": [
+        {
+          "task_id": "T-power-decap",
+          "raw_schema_valid": true,
+          "raw_errors": [],
+          "final_plan_ok": true,
+          "safety_warnings_preserved": true,
+          "plan_source": "llm:gemini-3-flash-preview",
+          "used_llm_strategy": true,
+          "latency_ms": 12902,
+          "raw_summary": "{'role': 'power', 'summary': '3V3主电源路径应遵循“先滤波后用电”原则，确保电流依次经过储能电容和去耦电容再接入芯片引脚。', 'explain_points': ['电源从U2输出后，应优先通过C3进行一级滤波，以减小输出纹波。', '在进入U1.24引脚前，必须强制先经过其就近的去耦电容C4，严禁引脚直接过孔连接电源层而绕过电容。', '500mA电流下，20mil线宽可有效控制电压降（IR Drop",
+          "plan_summary": "3V3主电源路径应遵循“先滤波后用电”原则，确保电流依次经过储能电容和去耦电容再接入芯片引脚。",
+          "error": null
+        },
+        {
+          "task_id": "T-i2c-5v-pullup",
+          "raw_schema_valid": true,
+          "raw_errors": [],
+          "final_plan_ok": true,
+          "safety_warnings_preserved": true,
+          "plan_source": "llm:gemini-3-flash-preview",
+          "used_llm_strategy": true,
+          "latency_ms": 11138,
+          "raw_summary": "{'role': 'i2c', 'summary': '采用低寄生电容布线并严格隔离噪声源，同时必须立即修正上拉电平匹配风险。', 'explain_points': ['I2C 属于开漏驱动信号，上升沿依赖上拉电阻 R2，走线过长产生的寄生电容会导致信号波形畸变。', 'SCL 是同步时钟信号，必须确保其下方参考地平面完整，严禁跨越地分割带以防止信号回流路径过大造成 EMI 问题。', '由于 I2C 速率相对较低但对边沿敏感，建议 ",
+          "plan_summary": "采用低寄生电容布线并严格隔离噪声源，同时必须立即修正上拉电平匹配风险。",
+          "error": null
+        },
+        {
+          "task_id": "T-cc2-pulldown",
+          "raw_schema_valid": true,
+          "raw_errors": [],
+          "final_plan_ok": true,
+          "safety_warnings_preserved": true,
+          "plan_source": "llm:gemini-3-flash-preview",
+          "used_llm_strategy": true,
+          "latency_ms": 5322,
+          "raw_summary": "{'role': 'cc', 'summary': 'Type-C CC 通道布线需优先解决 Rd 下拉缺失问题，保持低干扰路径以确保 PD 握手识别稳定。', 'explain_points': ['CC 线是 Type-C 接口进行正反插识别和功率协商的核心信号线，电流需求极小但逻辑判定对电压敏感。', '必须在 CC2 引脚上增加 5.1kΩ 的 Rd 下拉电阻到 GND，否则 Source 端（如充电头）无法检测到 Sink 接",
+          "plan_summary": "Type-C CC 通道布线需优先解决 Rd 下拉缺失问题，保持低干扰路径以确保 PD 握手识别稳定。",
+          "error": null
+        },
+        {
+          "task_id": "T-cc1-normal",
+          "raw_schema_valid": true,
+          "raw_errors": [],
+          "final_plan_ok": true,
+          "safety_warnings_preserved": true,
+          "plan_source": "llm:gemini-3-flash-preview",
+          "used_llm_strategy": true,
+          "latency_ms": 6936,
+          "raw_summary": "{'role': 'cc', 'summary': 'USB Type-C 配置通道信号布线，侧重于低分布电容与信号完整性。', 'explain_points': ['CC 引脚用于 USB PD 协议握手和接口方向检测，虽然电流极小（10mA），但对电平逻辑敏感。', '布线应尽可能短且直，以减小对地寄生电容，防止影响 PD 协议信号的上升沿斜率。', 'CC 线属于低速信号，但在 Type-C 接口处紧邻高速差分对，布线时需保持间",
+          "plan_summary": "USB Type-C 配置通道信号布线，侧重于低分布电容与信号完整性。",
+          "error": null
+        }
+      ]
+    },
+    {
+      "vendor": "OpenAI",
+      "model": "gpt-6.3-astra",
+      "access_method": "Codex CLI v0.180.0（订阅 OAuth 登录接入，非按量 API Key）",
+      "base_url_host": "local-codex-cli",
+      "verified": true,
+      "samples_count": 4,
+      "raw_schema_pass": 4,
+      "final_plan_pass": 4,
+      "safety_preserved_pass": 4,
+      "used_llm_strategy_count": 4,
+      "avg_latency_ms": 20467,
+      "wall_seconds": 81.9,
+      "run_command_note": "python scripts/bench_models.py --config <厂商配置.json>（api_key_env 指定密钥环境变量，model=gpt-6.3-astra）",
+      "samples": [
+        {
+          "task_id": "T-power-decap",
+          "raw_schema_valid": true,
+          "raw_errors": [],
+          "final_plan_ok": true,
+          "safety_warnings_preserved": true,
+          "plan_source": "llm:gpt-6.3-astra",
+          "used_llm_strategy": true,
+          "latency_ms": 21181,
+          "raw_summary": "{'role': 'power', 'summary': '3V3 电源从 U2.5 引出，优先连接输出电容 C3，再以至少 20 mil 的宽线送至 C4 电源焊盘，并就近接入 U1.24。', 'explain_points': ['C3 作为稳压器输出电容，应优先连接 U2.5，缩短输出滤波回路，降低电源纹波。', 'C4 靠近 U1.24，作为局部去耦电容，可在芯片瞬时用电时快速补充电流。', '电源主干以至少 20 mil 的",
+          "plan_summary": "3V3 电源从 U2.5 引出，优先连接输出电容 C3，再以至少 20 mil 的宽线送至 C4 电源焊盘，并就近接入 U1.24。",
+          "error": null
+        },
+        {
+          "task_id": "T-i2c-5v-pullup",
+          "raw_schema_valid": true,
+          "raw_errors": [],
+          "final_plan_ok": true,
+          "safety_warnings_preserved": true,
+          "plan_source": "llm:gpt-6.3-astra",
+          "used_llm_strategy": true,
+          "latency_ms": 20923,
+          "raw_summary": "{'role': 'i2c', 'summary': '先解决 R2 上拉至 5V 的电平兼容风险，再将 U1 的 PB6 与 R2 短距离同层直连，保持连续接地参考平面。', 'explain_points': ['I²C 通常采用开漏输出，SCL 的高电平由上拉电阻 R2 所连接的电源决定。', '若 PB6 不耐受 5V，上拉至 5V 可能损坏芯片，应优先改为上拉至 3.3V 或增加双向 I²C 电平转换电路。', 'R2 是上拉",
+          "plan_summary": "先解决 R2 上拉至 5V 的电平兼容风险，再将 U1 的 PB6 与 R2 短距离同层直连，保持连续接地参考平面。",
+          "error": null
+        },
+        {
+          "task_id": "T-cc2-pulldown",
+          "raw_schema_valid": true,
+          "raw_errors": [],
+          "final_plan_ok": true,
+          "safety_warnings_preserved": true,
+          "plan_source": "llm:gpt-6.3-astra",
+          "used_llm_strategy": true,
+          "latency_ms": 20624,
+          "raw_summary": "{'role': 'usb_cc', 'summary': '先补齐 CC2 的 5.1kΩ 对地下拉电阻，再从 J1 的 B5 引脚短距离直连下拉电阻，优先同层布线。', 'explain_points': ['CC2 是 Type-C 配置通道，用于识别设备连接状态、插头方向和供电能力。', '作为 Sink 受电设备，CC2 需要独立的 5.1kΩ Rd 下拉电阻，使供电端能够正确识别设备并开启供电。', 'CC1 和 CC2 应",
+          "plan_summary": "先补齐 CC2 的 5.1kΩ 对地下拉电阻，再从 J1 的 B5 引脚短距离直连下拉电阻，优先同层布线。",
+          "error": null
+        },
+        {
+          "task_id": "T-cc1-normal",
+          "raw_schema_valid": true,
+          "raw_errors": [],
+          "final_plan_ok": true,
+          "safety_warnings_preserved": true,
+          "plan_source": "llm:gpt-6.3-astra",
+          "used_llm_strategy": true,
+          "latency_ms": 19142,
+          "raw_summary": "{'role': 'usb_cc', 'summary': '从 J1 的 A5 引脚直接连接至 R4 的 1 号焊盘，采用 10 mil 同层短走线，保持参考地连续并远离高频干扰源。', 'explain_points': ['CC1 用于 Type-C 连接检测、插头方向识别和供电能力识别，需要保持信号电压稳定。', '若 R4 为受电端的下拉电阻，其作用是让供电端识别设备接入，建议尽量靠近 Type-C 接口放置。', 'CC1 ",
+          "plan_summary": "从 J1 的 A5 引脚直接连接至 R4 的 1 号焊盘，采用 10 mil 同层短走线，保持参考地连续并远离高频干扰源。",
+          "error": null
+        }
+      ]
+    }
+  ]
+}

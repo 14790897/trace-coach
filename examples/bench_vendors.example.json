@@ -1,0 +1,39 @@
+[
+  {
+    "vendor": "Moonshot AI（月之暗面）",
+    "provider_kind": "openai-compat",
+    "base_url": "https://api.moonshot.cn/v1",
+    "model": "kimi-k3.2-flash",
+    "api_key_env": "MOONSHOT_API_KEY",
+    "access_method": "官方 OpenAI 兼容 API（API Key）",
+    "extra_body": {"temperature": 1, "max_tokens": 2500},
+    "timeout_s": 90
+  },
+  {
+    "vendor": "DeepSeek（深度求索）",
+    "provider_kind": "openai-compat",
+    "base_url": "https://api.deepseek.com/v1",
+    "model": "deepseek-chat",
+    "api_key_env": "DEEPSEEK_API_KEY",
+    "access_method": "官方 OpenAI 兼容 API（API Key；也可将 base_url/model 指向聚合网关）",
+    "extra_body": {"temperature": 1, "max_tokens": 1500},
+    "timeout_s": 90
+  },
+  {
+    "vendor": "Google（Google AI）",
+    "provider_kind": "openai-compat",
+    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "model": "gemini-3-flash-preview",
+    "api_key_env": "GEMINI_API_KEY",
+    "access_method": "官方 OpenAI 兼容 API（API Key；也可指向兼容网关）",
+    "extra_body": {"temperature": 1, "max_tokens": 1500},
+    "timeout_s": 90
+  },
+  {
+    "vendor": "OpenAI",
+    "provider_kind": "codex-cli",
+    "model": "gpt-6.3-astra",
+    "access_method": "Codex CLI（订阅 OAuth 登录接入，非按量 API Key）",
+    "timeout_s": 150
+  }
+]

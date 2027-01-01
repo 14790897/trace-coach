@@ -114,6 +114,7 @@ python scripts/run_cases.py --mode all
 | **T2** | 真实客户端生成工程的正常/故障对照测试 | `python tests/test_real_fixtures.py` | 否 | `Ran 11 tests` → **OK**（11 项通过：正常板 0 误报；故障板准确报出 `R2` 接到 `5V` 上拉与 `CC2` 缺 `5.1kΩ` 下拉；离线电源指导命中近端电容 `C4`；87 个焊盘 ID 唯一） |
 | **T3** | 几何路由、载流线宽、LLM 护栏与手画检查单测 | `python -m unittest tests.test_guidance tests.test_inspector tests.test_llm_offline tests.test_id_undo` | 否 | 61 项全部 **OK**（电流增大线宽单调增大、路径绕开异网障碍、LLM 输出非法/超时时自动回退且本地安全告警不被删、API Key 脱敏、撤销差集幂等） |
 | **T4** | CLI 封装、安全护栏与叠加防重叠单测 | `python tests/test_eda_offline.py` | 否 | 23 项全部 **OK**（非本实例会话拒绝关闭、origin=user 保护、叠加无 NaN、标签互不重叠） |
+| **T5** | 交互窗口与 CLI 离线集成测试 | `python tests/test_ui_server.py` | 否 | **25 项全部 OK**（离线窗口模式完整交互、电流滑块、模拟画错 FAIL 并纠偏、落铜/虚拟撤销、路由防目录穿越、CLI 子命令与 JSON 导出、原工程 SHA256 不变） |
 | **L1** | **在线嘉立创 CLI 端到端集成测试** | PowerShell：`$env:TRACECOACH_LIVE_EDA="1"; python tests/test_live_eda_cli.py`<br>bash：`TRACECOACH_LIVE_EDA=1 python tests/test_live_eda_cli.py` | **是** | 5 项全部 **OK**（约 50–70s：在 `sensor_node_good` 的**临时副本**上完成：①快照与选中 3V3 飞线 ②画布叠加网表零变化且截图 >10KB ③Coach 方案集成 ④落铜→回读增加→撤销回退 ⑤会话关闭、不碰用户会话、原工程哈希不变） |
 
 > 未设置 `TRACECOACH_LIVE_EDA=1` 直接运行 `test_live_eda_cli.py` 时，会自动跳过在线项而不会报错（方便 CI 与无客户端机器直接跑全量 `unittest discover`）。
@@ -159,10 +160,30 @@ python scripts/demo_capture.py
 
 我们在真实客户端上逐条实测验证了一批 CLI 与扩展 API 行为，整理在 [docs/cli-verified-notes.md](docs/cli-verified-notes.md)，供社区开发者参考（例如 `--code-file` 用 `.js` 后缀会走模块加载报错而 stdin `-` 最稳、`setLayerVisible` 第二参是「隐藏其它层」、`navigateToRegion` 只画探针框不缩放、焊盘 `create` 返回临时 ID 合并后需按差集撤销等）。
 
-## 八、当前进度与后续里程碑
+## 八、多模型厂商实测结果（真实调用，非模拟）
 
-当前处于 **Day 1–M1/M2 阶段**：离线 `.eprj3` 解析与拓扑、几何指导与手画检查、LLM 护栏与多协议适配器、嘉立创 CLI 画布桥接已跑通并通过上述测试；**正式交互窗口模块封装（`ui/`）、实时自动跟随纠错联调、多厂商真实 API 横测和演示视频正在按 [ROADMAP.md](ROADMAP.md) 分周推进**，各项完成度与证据链接以 [docs/目标验收表.md](docs/目标验收表.md) 为准，绝不虚报未完成项。
+我们在同一作品版本、同一组 4 个任务样例（套件指纹 `sha256` 记录在案）下实测了 **4 家模型厂商**（共 16 次真实模型调用），全部通过本任务组验证：
 
-演示视频将在完成后发布到可公开访问平台，并在本节补充视频链接；视频简介与本 README 均保留统一参赛话题：
+| 模型厂商 | 模型名称与版本 | 接入方式 | 裸模型输出 schema 合格 | TraceCoach 护栏后最终通过 | 平均耗时 |
+| --- | --- | --- | --- | --- | --- |
+| Moonshot AI（月之暗面） | `kimi-k3.2-flash` | 官方 OpenAI 兼容 API | **3/4** | **4/4**（1 次护栏拦截自动兜底） | 14.5 s |
+| DeepSeek（深度求索） | `deepseek-flash`（上游 `DeepSeek-V4.1-Flash-1017`） | OpenAI 兼容接口（聚合网关渠道） | 4/4 | **4/4** | 12.6 s |
+| Google（Google AI） | `gemini-3-flash-preview` | OpenAI 兼容接口（聚合网关渠道） | 4/4 | **4/4** | 9.1 s |
+| OpenAI | `gpt-6.3-astra` | Codex CLI v0.180.0（订阅 OAuth） | 4/4 | **4/4** | 20.5 s |
+
+其中 Moonshot 样例真实出现了「裸输出 3/4 合格、加护栏后 4/4 通过」，直接证明了策略校验护栏 + 本地规则兜底的价值。完整测试样例、预期结果、逐样例明细与复现命令见 [docs/model-compatibility.md](docs/model-compatibility.md) 和 [docs/benchmark-results.json](docs/benchmark-results.json)。本机 DeepSeek 官方直连 Key 余额不足（402），DeepSeek/Google 本次通过用户自建的 OpenAI 兼容网关渠道实测，已如实标注接入渠道。
+
+## 九、当前进度与后续里程碑
+
+当前已完成：离线 `.eprj3` 解析与拓扑、几何指导与手画检查、LLM 护栏与多协议适配器、嘉立创 CLI 画布桥接、**正式交互窗口 `ui/` 与 `cli.py`**、**4 家模型厂商实测**，以及离线 144 项（CI 全绿）+ 在线 5 项测试。按目标验收表保守核算**加权完成度已达 90%（核心目标全部完成）**。后续将通过持续 PR 推进：画布鼠标选中自动跟随的更多场景实测、更多模型厂商与 8+ 样例扩充、事件驱动的边画自动纠偏开关，以及社区复现与反馈收集。
+
+## 十、演示视频
+
+真机录制演示视频（真实嘉立创EDA 窗口 + 真实交互窗口操作，含使用场景、实际操作与可核验结果、条件变化与异常处理、对照立项目标完成情况）见下方链接：
+
+- 演示视频链接：*（视频完成上传后在此填入公开链接）*
+
+视频发布简介与本 README 均完整保留统一参赛话题：
 
 #嘉立创EDA AI生态热身赛
+

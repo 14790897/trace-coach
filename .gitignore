@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+
+# Local runtime / secrets / reports
+.env
+.env.*
+*.key
+secrets.json
+tracecoach.config.local.json
+.tracecoach-cache/
+reports/
+.tmp/
+*.log

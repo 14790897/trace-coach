@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tracecoach"
+version = "0.1.0"
+description = "TraceCoach - Interactive PCB routing coach for EasyEDA Pro (selection-driven on-canvas guidance)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "liuweiqing", email = "liuweiqing147@gmail.com" }]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+
+[project.scripts]
+tracecoach = "tracecoach.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -62,3 +62,10 @@
 - 根因定位（客户端内回显测试）：① 嘉立创扩展沙箱禁用了原生 `fetch()`，抛 `[pro-api] 扩展内 fetch() 方法已被禁用！请使用 API SYS_ClientUrl 类内的方法替代`，而原 `postEvent` 的 `.catch(() => {})` 把异常静默吞掉；② 改用 `SYS_ClientUrl.request` 后实测其 `data` 参数在 4.1.148 会被丢弃（POST body 恒为 0 字节），但 **URL 查询参数 GET 可完整送达**。
 - 修复：`REGISTER_EVENTS_JS` 的 `postEvent` 改用 `eda.sys_ClientUrl.request('.../api/eda-event?payload=' + encodeURIComponent(...), 'GET')` 推送（带实时选中图元 ID 列表），事件类型用闭包内确定的 `spec.type`；`server.py` 的 `/api/eda-event` 支持 GET `payload` 解析；`session.py` 的 `start_event_push` 校验注册 `count > 0`（失败抛出以便如实回退轮询）。
 - 离线测试：`test_eda_offline.py` 锁定 JS 使用 `sys_ClientUrl.request` 与 `encodeURIComponent`；`test_ui_server.py` 的 `test_04` 补充 `GET /api/eda-event?payload=...` 全链路断言，全量 **149 项离线测试通过**。踩坑细节同步沉淀至 `docs/cli-verified-notes.md` 第 6 节。
+
+### 9. 完成真机演示视频录制、合成与公开发布（2027-01-01 晚）
+
+- 按官方三项内容要求完成 **8 分 34 秒、1920×1080、30fps** 真机演示视频录制：嘉立创 EDA 4.1.148 可见窗口 + 真实 Chrome 交互窗口 + Windows Terminal + GitHub 网页；用 Windows Graphics Capture 按窗口句柄采集真实表面，鼠标点击/滑块拖拽/键盘回车均为真实系统输入；配音与逐句字幕按当场实测数值生成。
+- 内容覆盖：使用场景（30 根待布飞线）→ 画布点选引脚自动跟随（`R2.1 → U1.42`，约 14.5s，`netlistUnchanged=true`）→ 电流 500→2000mA 线宽 20→110mil → 模拟画错 5 错 1 警告与走线数 2→6→2 撤销、落真铜与 2→6→2 差集撤销 → 故障板 I²C 5V 上拉与 CC2 缺下拉告警 → 本地 HTTP 故障注入 4 类护栏实测 4/4 PASS → 4 家模型横测与 `run_cases.py` 现场真跑 149 项全 PASS → GitHub 连续提交与 `目标验收表`。
+- 质检：全片 12 段音频 mean 响度 -27.6~-28.7dB 一致、无削波，音画流时长差 0.02s；逐场景抽帧人工目检无乱码、无隐私窗口入镜；SRT 无密钥泄漏。
+- 发布：上传至仓库 GitHub Release [`demo-v1.0`](https://github.com/14790897/trace-coach/releases/tag/demo-v1.0)（MP4 + SRT + 封面），Release 简介、封面/片尾画面与 README 第十节均含精确话题 `#嘉立创EDA AI生态热身赛`；回填 README 与目标验收表（G10 完成，保守加权完成度 96%）。外部视频平台（如 B 站）同步前会先征得用户确认，站内提交作品待官方立项审核通过开放后办理。

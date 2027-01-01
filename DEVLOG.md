@@ -54,4 +54,5 @@
 - 在录制画布真机鼠标点击链路时实测发现：用户在嘉立创画布上**单击单个焊盘/器件**时，`SelectedTarget.start == end`，原逻辑直接按起终点重合处理，只在画布上画出约 10mil 的原地短线，指导价值不高；另外画布中飞线太细时鼠标点击容易落到器件本体（如 Type-C 连接器 `J1`）而选中 `component`。
 - 改进 `Coach.make_plan`：新增 `_normalize_point_target`，当单点目标（焊盘/器件/引脚且起点≈终点）被选中时，优先在 `board.ratslines` 中找与该脚相连的同网络飞线并取**对端焊盘作为待连目标**（无飞线时退到最近同网其它焊盘）；`CoachApp._build_plan` 同步 `self.target = plan.target`，保证右侧 UI 目标卡、步骤文案与画布走廊一致。
 - 实测链路同时确认：画布真实鼠标点击焊盘 → `selected` 事件推送（`start_event_push`）/ 轮询 → `CoachApp` 自动跟随并更新 UI DOM 全链路可用（本机实测约 11.6s 完成一轮）。
-- 新增 `tests/test_pad_peer_guidance.py` **4 项测试**（单焊盘解析飞线对端、器件单点解析、飞线目标不受影响、离线 `CoachApp.target` 同步），全仓离线测试达 **148 项全过**（1 项在线测试按开关跳过）。
+- 新增 `tests/test_pad_peer_guidance.py` **4 项测试**（单焊盘解析飞线对端、器件单点解析、飞线目标不受影响、离线 `CoachApp.target` 同步）。
+- 录制前联调还发现：`poll_events` 在 `event_push_enabled=True`（画布事件推送已生效）时仍每 4 秒兜底调用一次 `es.selection()`（拉起 CLI `invoke` 并全程持有 `app._lock` 数秒），导致与右侧 UI 按钮点击抢锁、交互发涩。改为**推送已启用时仅由真实推送的选中事件触发画布读取**（推送未启用时仍保留 4 秒兜底轮询），并在 `tests/test_ui_server.py` 新增 `test_26` 覆盖「无事件零读取 / 真实事件立即读取 / 关推送恢复兜底」三种情况；`run_cases.py` 已将新测试组纳入 T3/T5，全仓离线测试达 **149 项全过**（1 项在线开关跳过）。

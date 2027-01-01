@@ -315,6 +315,70 @@ class CoachAppOfflineTest(unittest.TestCase):
         finally:
             tok_app.close()
 
+    def test_26_push_enabled_poll_only_reads_canvas_on_real_events(self):
+        app = CoachApp(GOOD_DIR, offline_only=True)
+        app.start_session()
+        try:
+            base_board = app.project.boards[0]
+            p0 = base_board.pads[0]
+            p1 = next(p for p in base_board.pads if p.net == p0.net and p.primitive_id != p0.primitive_id) if any(
+                p.net == p0.net and p.primitive_id != p0.primitive_id for p in base_board.pads) else base_board.pads[-1]
+
+            from tracecoach.model import SelectedTarget
+
+            class FakeLiveEs:
+                def __init__(self):
+                    self.sel_calls = 0
+                    self.show_calls = 0
+
+                def snapshot(self):
+                    return base_board
+
+                def selection(self, **kw):
+                    self.sel_calls += 1
+                    return SelectedTarget(kind="pad", net=p0.net or "3V3", nets=[p0.net or "3V3"],
+                                          start=(p0.x, p0.y), end=(p0.x, p0.y),
+                                          start_id=p0.primitive_id, end_id=p0.primitive_id,
+                                          start_label=f"{p0.refdes}.{p0.number}", end_label=f"{p0.refdes}.{p0.number}")
+
+                def show_plan(self, plan):
+                    self.show_calls += 1
+                    return {"ok": True, "netlistUnchanged": True}
+
+            fake = FakeLiveEs()
+            app.offline_only = False
+            app.es = fake
+            app.live_board = base_board
+            app.event_push_enabled = True
+            app.auto_follow = True
+            app._cooldown_until = 0.0
+            app._last_poll_read_ts = 0.0
+
+            # 推送开启且无选中事件：多次 poll 也不触发任何画布 selection() 读取
+            for _ in range(5):
+                r = app.poll_events(auto_follow=True)
+                self.assertFalse(r["changed"])
+            self.assertEqual(fake.sel_calls, 0)
+
+            # 有真实鼠标选中事件推送：立即触发一次读取并更新目标
+            app.handle_eda_event({"event_kind": "mouse", "event_type": "selected", "selectedIds": [p0.primitive_id], "props": [{"net": p0.net}]})
+            app._cooldown_until = 0.0
+            r2 = app.poll_events(auto_follow=True)
+            self.assertTrue(r2["changed"])
+            self.assertEqual(fake.sel_calls, 1)
+            self.assertGreaterEqual(fake.show_calls, 1)
+
+            # 关闭推送后恢复 4s 兜底轮询语义
+            app.event_push_enabled = False
+            app._last_poll_read_ts = 0.0
+            app._cooldown_until = 0.0
+            app.poll_events(auto_follow=True)
+            self.assertGreaterEqual(fake.sel_calls, 2)
+        finally:
+            app.es = None
+            app.offline_only = True
+            app.close()
+
     def test_12_llm_enabled_failure_falls_back_offline_without_leaking_key(self):
         class FakeFailingProvider:
             name = "fake-offline"

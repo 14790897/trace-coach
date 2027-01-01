@@ -57,7 +57,7 @@ CASE_GROUPS = [
         "name": "交互窗口 CoachApp、HTTP 路由安全与 CLI 入口离线测试",
         "cmd": [sys.executable, "tests/test_ui_server.py"],
         "needs_eda": False,
-        "expected": "25 项全部 OK（离线模式完整交互、500→2000mA 线宽变化、模拟画错检查、落铜/虚拟撤销、路由防目录穿越、CLI doctor/inspect/guide 输出正确、原工程哈希不变）",
+        "expected": "26 项全部 OK（离线模式完整交互、500→2000mA 线宽变化、模拟画错检查、落铜/虚拟撤销、事件推送开启时仅由真实事件触发画布读取、路由防目录穿越、CLI doctor/inspect/guide 输出正确、原工程哈希不变）",
     },
     {
         "id": "L1",

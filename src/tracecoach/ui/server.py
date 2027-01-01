@@ -1260,12 +1260,15 @@ class CoachApp:
                 base_resp["cooldown"] = True
                 return base_resp
 
-            # 有选中变化事件或距上次读取超过 4s 时才读画布，避免频繁拉起 CLI 进程
+            # 事件推送已生效时，仅由真实推送的选中事件触发画布读取，避免每 4s 空跑 CLI 抢占会话锁；
+            # 未启用事件推送时保留 4s 轮询兜底。
             has_sel_event = any(
                 ev.get("selectedIds") or ev.get("event_type") in ("selected", "clearSelected")
+                or (ev.get("event_kind") == "mouse" and ev.get("props"))
                 for ev in events
             )
-            if not has_sel_event and (now - self._last_poll_read_ts) < 4.0:
+            if not has_sel_event and (self.event_push_enabled or (now - self._last_poll_read_ts) < 4.0):
+                base_resp["cooldown"] = not has_sel_event and now < self._cooldown_until
                 return base_resp
 
             self._last_poll_read_ts = now

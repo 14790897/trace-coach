@@ -49,3 +49,9 @@
 - 落地正式交互指导窗口 `src/tracecoach/ui/server.py`（浏览器窗口展示选中信息、拓扑原因讲解、电流滑块、落铜/撤销/检查按钮、SVG 局部图）与 `selected` / 图元事件自动跟随选中。
 - 离线原理图网表与客户端 `sch_Netlist.getNetlist` 逐脚交叉核验；正常板/故障板的 I²C 与 CC 场景加入画布选中指导演示。
 - 合并后合并原工程哈希校验、更多正常/异常测试场景入 CI。
+
+### 7. 真机演示录制准备中的交互改进（2027-01-01 19:25）
+- 在录制画布真机鼠标点击链路时实测发现：用户在嘉立创画布上**单击单个焊盘/器件**时，`SelectedTarget.start == end`，原逻辑直接按起终点重合处理，只在画布上画出约 10mil 的原地短线，指导价值不高；另外画布中飞线太细时鼠标点击容易落到器件本体（如 Type-C 连接器 `J1`）而选中 `component`。
+- 改进 `Coach.make_plan`：新增 `_normalize_point_target`，当单点目标（焊盘/器件/引脚且起点≈终点）被选中时，优先在 `board.ratslines` 中找与该脚相连的同网络飞线并取**对端焊盘作为待连目标**（无飞线时退到最近同网其它焊盘）；`CoachApp._build_plan` 同步 `self.target = plan.target`，保证右侧 UI 目标卡、步骤文案与画布走廊一致。
+- 实测链路同时确认：画布真实鼠标点击焊盘 → `selected` 事件推送（`start_event_push`）/ 轮询 → `CoachApp` 自动跟随并更新 UI DOM 全链路可用（本机实测约 11.6s 完成一轮）。
+- 新增 `tests/test_pad_peer_guidance.py` **4 项测试**（单焊盘解析飞线对端、器件单点解析、飞线目标不受影响、离线 `CoachApp.target` 同步），全仓离线测试达 **148 项全过**（1 项在线测试按开关跳过）。

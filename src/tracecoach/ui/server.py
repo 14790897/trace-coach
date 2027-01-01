@@ -524,6 +524,7 @@ class CoachApp:
         saved_params.pop("api_key", None)
         self._guide_params = saved_params
 
+        self.target = plan.target if getattr(plan, "target", None) is not None else self.target
         self.plan = plan
         self._overlay_visible = True
         self._bump_view()

@@ -58,6 +58,58 @@ def _resolve_start_goal(board: BoardModel, target: SelectedTarget, net: str) -> 
     return start, end
 
 
+def _normalize_point_target(board: BoardModel, target: SelectedTarget, net: str) -> SelectedTarget:
+    """单引脚/焊盘/器件被点选（起点≈终点）时，自动把目标端解析为同网络的一根待连飞线对端。
+
+    这样用户在画布上单击一个引脚也能得到完整「从该脚到对端」的走廊与步骤，
+    而不是起终点重合的原地短线。已给定有效两端（飞线、走线、双点目标）时保持不变。
+    """
+    if not net or target.kind in ("ratline", "net", "track", "wire"):
+        return target
+    start = (float(target.start[0]), float(target.start[1]))
+    end = (float(target.end[0]), float(target.end[1]))
+    if math.hypot(end[0] - start[0], end[1] - start[1]) > 1.0:
+        return target
+
+    # 1) 优先匹配与起点相连的飞线：取飞线另一端作为待连目标（即画布上的未连接关系）
+    best_rat_peer = None
+    for r in board.ratslines or []:
+        if (r.net or "") != net:
+            continue
+        rs = (float(r.start[0]), float(r.start[1]))
+        re_ = (float(r.end[0]), float(r.end[1]))
+        ds = math.hypot(rs[0] - start[0], rs[1] - start[1])
+        de = math.hypot(re_[0] - start[0], re_[1] - start[1])
+        if target.start_id and r.start_id == target.start_id:
+            ds = 0.0
+            de = math.hypot(re_[0] - start[0], re_[1] - start[1])
+        elif target.start_id and r.end_id == target.start_id:
+            de = 0.0
+            ds = math.hypot(rs[0] - start[0], rs[1] - start[1])
+        if min(ds, de) <= 12.0:
+            other_pt, other_lbl, other_id = (re_, r.end_label, r.end_id) if ds <= de else (rs, r.start_label, r.start_id)
+            d_other = math.hypot(other_pt[0] - start[0], other_pt[1] - start[1])
+            if d_other > 1.0 and (best_rat_peer is None or d_other < best_rat_peer[0]):
+                best_rat_peer = (d_other, other_pt, other_lbl, other_id)
+
+    if best_rat_peer is not None:
+        _, pt, lbl, pid = best_rat_peer
+        end_label = lbl or next((f"{p.refdes}.{p.number}" for p in board.pads if pid and p.primitive_id == pid and p.refdes), "")
+        return replace(target, net=net, end=(float(pt[0]), float(pt[1])), end_id=pid or target.end_id, end_label=end_label or target.end_label)
+
+    # 2) 没有飞线（已布通或未解析）时，退到最近的同网络其它焊盘
+    others = [
+        p for p in board.pads
+        if p.net == net and (not target.start_id or p.primitive_id != target.start_id)
+        and math.hypot(p.x - start[0], p.y - start[1]) > 5.0
+    ]
+    if others:
+        best = min(others, key=lambda p: math.hypot(p.x - start[0], p.y - start[1]))
+        lbl = f"{best.refdes}.{best.number}" if best.refdes else (target.end_label or "")
+        return replace(target, net=net, end=(float(best.x), float(best.y)), end_id=best.primitive_id or target.end_id, end_label=lbl)
+    return target
+
+
 def _compute_via_points(board: BoardModel, net: str, via_refdes: list[str], start: tuple[float, float]) -> list[tuple[float, float]]:
     """按 via_refdes 顺序在 board.pads 中找同网络焊盘（多焊盘取距上一点最近者，跳过与 start 重合的）。"""
     pts: list[tuple[float, float]] = []
@@ -370,6 +422,7 @@ class Coach:
         force_local = bool(params.get("force_local", False))
 
         net = _resolve_net(board, target)
+        target = _normalize_point_target(board, target, net)
         role = params.get("role") or classify_net(net, topology)
         if role not in ROLE_LABELS:
             role = classify_net(net, topology)

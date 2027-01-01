@@ -1,0 +1,368 @@
+{
+  "fixture": "sensor_node_good",
+  "session_mode": "headless-temp-copy",
+  "initial": {
+    "pads": 87,
+    "tracks": 2,
+    "ratslines": 30
+  },
+  "plan_500": {
+    "target": {
+      "kind": "pad",
+      "net": "3V3",
+      "nets": [
+        "3V3"
+      ],
+      "primitive_ids": [],
+      "start": [
+        742.6,
+        -454.6
+      ],
+      "end": [
+        1687.3,
+        -441.7
+      ],
+      "start_id": "d766c164bc7051b0e8",
+      "end_id": "d19617d6ae1fda16e127",
+      "start_label": "U2.5",
+      "end_label": "U1.24",
+      "extra": {}
+    },
+    "net": "3V3",
+    "role": "power",
+    "role_label": "电源分配",
+    "summary": "电源分配 3V3：先去耦电容 C4 再进芯片电源脚，线宽 ≥20mil",
+    "explanation": "【网络与角色】3V3 · 电源分配（估算负载电流 500mA）\n【策略摘要】电源分配 3V3：先去耦电容 C4 再进芯片电源脚，线宽 ≥20mil\n· 去耦顺序：电流应先去耦电容 C4 再进芯片电源脚，让高频瞬态电流就近由去耦电容供给，缩短高频电流回路、降低电源引脚纹波。\n· 线宽载流依据：按负载电流 500mA 采用 IPC-2221 公式（1oz 铜、10°C 温升，外留降额裕量）计算并向上取整到 5mil，得最小线宽 20mil。\n· 走线全程避开 Buck SW 开关节点与电感强磁场区，减少开关噪声耦合进电源轨。\n· 推荐路径先经过 C4 接在 3V3 上的焊盘，再前往目标电源焊盘。\n【线宽依据】按 500mA 经 IPC-2221（含降额）算得参考线宽 16mil，综合角色规则后最小线宽定为 20mil，推荐画线宽度 20mil。\n【途经顺序】推荐依次经过：C4，对应焊盘坐标 [(1775.5, -442.0)]。\n【几何提示】部分路段障碍密集，已给出参考绕行/L 形折线，请结合实际丝印与铜皮位置微调确认间距。",
+    "steps": [
+      {
+        "order": 1,
+        "title": "① 沿推荐路径段布线",
+        "detail": "按建议线宽 20mil 从 (742.6, -454.6) 画到 (1255.66, -314.6)，注意与异网铜皮保持安全间距。",
+        "from_xy": [
+          742.6,
+          -454.6
+        ],
+        "to_xy": [
+          1255.66,
+          -314.6
+        ]
+      },
+      {
+        "order": 2,
+        "title": "② 先连接途经器件 C4",
+        "detail": "从当前位置按 ≥20mil 线宽走到 C4 焊盘（1775.5, -442.0），先去耦/途经器件再进负载，切勿直连跨过。",
+        "from_xy": [
+          1255.66,
+          -314.6
+        ],
+        "to_xy": [
+          1775.5,
+          -442.0
+        ]
+      },
+      {
+        "order": 3,
+        "title": "③ 接入目标端 U1.24",
+        "detail": "沿推荐走廊接入目标位置 U1.24，全程保持线宽 ≥20mil、优先 45° 拐角、避开禁走区。",
+        "from_xy": [
+          1775.5,
+          -442.0
+        ],
+        "to_xy": [
+          1687.3,
+          -441.7
+        ]
+      }
+    ],
+    "min_width_mil": 20.0,
+    "recommended_width_mil": 20.0,
+    "track_gap_mil": 8.0,
+    "recommended_vias": 0,
+    "via_diameter_mil": 24.0,
+    "via_drill_mil": 12.0,
+    "layer": 1,
+    "waypoints": [
+      [
+        1775.5,
+        -442.0
+      ]
+    ],
+    "polyline": [
+      [
+        742.6,
+        -454.6
+      ],
+      [
+        882.6,
+        -314.6
+      ],
+      [
+        1642.6,
+        -314.6
+      ],
+      [
+        1775.5,
+        -442.0
+      ],
+      [
+        1687.3,
+        -442.0
+      ],
+      [
+        1687.3,
+        -441.7
+      ]
+    ],
+    "secondary_paths": [],
+    "avoid_zones": [],
+    "target_pads": [
+      {
+        "refdes": "C3",
+        "number": "1",
+        "net": "3V3",
+        "x": 940.6,
+        "y": -600.0,
+        "kind": "net_pad",
+        "pin_name": "",
+        "primitive_id": "a746939a59caf58fe16"
+      },
+      {
+        "refdes": "C4",
+        "number": "1",
+        "net": "3V3",
+        "x": 1775.5,
+        "y": -442.0,
+        "kind": "decoupling",
+        "pin_name": "",
+        "primitive_id": "d9ee4e71d09c03d8e8"
+      },
+      {
+        "refdes": "C5",
+        "number": "1",
+        "net": "3V3",
+        "x": 1903.5,
+        "y": -1280.0,
+        "kind": "net_pad",
+        "pin_name": "",
+        "primitive_id": "fb90e09a8fe70adce8"
+      },
+      {
+        "refdes": "R2",
+        "number": "2",
+        "net": "3V3",
+        "x": 1237.0,
+        "y": -200.0,
+        "kind": "net_pad",
+        "pin_name": "",
+        "primitive_id": "a66040634f1ecf5ae12"
+      },
+      {
+        "refdes": "R3",
+        "number": "2",
+        "net": "3V3",
+        "x": 1237.0,
+        "y": -950.0,
+        "kind": "net_pad",
+        "pin_name": "",
+        "primitive_id": "5ef2f1a4decf92b4e12"
+      },
+      {
+        "refdes": "U1",
+        "number": "9",
+        "net": "3V3",
+        "x": 1569.2,
+        "y": -717.3,
+        "kind": "net_pad",
+        "pin_name": "",
+        "primitive_id": "d19617d6ae1fda16e112"
+      },
+      {
+        "refdes": "U1",
+        "number": "24",
+        "net": "3V3",
+        "x": 1687.3,
+        "y": -441.7,
+        "kind": "goal",
+        "pin_name": "",
+        "primitive_id": "d19617d6ae1fda16e127"
+      },
+      {
+        "refdes": "U1",
+        "number": "36",
+        "net": "3V3",
+        "x": 1411.7,
+        "y": -382.7,
+        "kind": "net_pad",
+        "pin_name": "",
+        "primitive_id": "d19617d6ae1fda16e139"
+      },
+      {
+        "refdes": "U1",
+        "number": "48",
+        "net": "3V3",
+        "x": 1352.7,
+        "y": -658.3,
+        "kind": "net_pad",
+        "pin_name": "",
+        "primitive_id": "d19617d6ae1fda16e151"
+      },
+      {
+        "refdes": "U2",
+        "number": "5",
+        "net": "3V3",
+        "x": 742.6,
+        "y": -454.6,
+        "kind": "start",
+        "pin_name": "",
+        "primitive_id": "d766c164bc7051b0e8"
+      }
+    ],
+    "cautions": [
+      "存在未完全绕开障碍的参考线段（L 形兜底），落铜前请人工复核间距。"
+    ],
+    "checks": [
+      "① 电流路径是否先经过去耦电容 C4 的 3V3 焊盘、再进入芯片电源脚？",
+      "② 全程实际线宽是否 ≥ 20mil（按 500mA 负载核算）？",
+      "③ 是否完全避开 Buck SW 开关节点、电感本体及其下方禁走区？",
+      "④ 是否还有属于 3V3 的电源飞线未连完（DRC/飞线复核）？"
+    ],
+    "source": "local-rules",
+    "llm_meta": {},
+    "params": {
+      "current_ma": 500.0
+    }
+  },
+  "show_500_netlist_unchanged": true,
+  "plan_2000_width": 110.0,
+  "inspect_report": {
+    "target_net": "3V3",
+    "status": "fail",
+    "summary": "检查发现 5 处错误、1 处警告，请按提示立即纠偏。",
+    "findings": [
+      {
+        "code": "thin_track",
+        "severity": "error",
+        "message": "线宽 8mil 小于 power 所需最小线宽 20mil，载流/压降不达标。",
+        "segment_index": 0,
+        "position": [
+          762.6,
+          -434.6
+        ],
+        "measured": "8mil",
+        "expected": "20mil",
+        "fix_polyline": []
+      },
+      {
+        "code": "thin_track",
+        "severity": "error",
+        "message": "线宽 8mil 小于 power 所需最小线宽 20mil，载流/压降不达标。",
+        "segment_index": 1,
+        "position": [
+          1092.6,
+          -414.6
+        ],
+        "measured": "8mil",
+        "expected": "20mil",
+        "fix_polyline": []
+      },
+      {
+        "code": "thin_track",
+        "severity": "error",
+        "message": "线宽 8mil 小于 power 所需最小线宽 20mil，载流/压降不达标。",
+        "segment_index": 2,
+        "position": [
+          1412.6,
+          -424.6
+        ],
+        "measured": "8mil",
+        "expected": "20mil",
+        "fix_polyline": []
+      },
+      {
+        "code": "short_risk",
+        "severity": "error",
+        "message": "走线距异网焊盘 U1.23（网络 GND）中心仅 32.2mil，铜皮重叠短路风险！",
+        "segment_index": 3,
+        "position": [
+          1662.33,
+          -441.03
+        ],
+        "measured": "间距约 32.2mil",
+        "expected": "避开 GND 焊盘（>33.5mil）",
+        "fix_polyline": []
+      },
+      {
+        "code": "thin_track",
+        "severity": "error",
+        "message": "线宽 8mil 小于 power 所需最小线宽 20mil，载流/压降不达标。",
+        "segment_index": 3,
+        "position": [
+          1554.9499999999998,
+          -438.15000000000003
+        ],
+        "measured": "8mil",
+        "expected": "20mil",
+        "fix_polyline": []
+      },
+      {
+        "code": "bypasses_decoupling",
+        "severity": "warning",
+        "message": "走线已连通起点与终点，但绕过了去耦电容 C4！应先经过 C4 电源焊盘再进芯片电源脚。",
+        "segment_index": 0,
+        "position": [
+          1775.5,
+          -442.0
+        ],
+        "measured": "未经过 C4 焊盘",
+        "expected": "途经 C4（容差 15.7mil 内）",
+        "fix_polyline": [
+          [
+            742.6,
+            -454.6
+          ],
+          [
+            882.6,
+            -314.6
+          ],
+          [
+            1642.6,
+            -314.6
+          ],
+          [
+            1775.5,
+            -442.0
+          ],
+          [
+            1687.3,
+            -442.0
+          ],
+          [
+            1687.3,
+            -441.7
+          ]
+        ]
+      }
+    ],
+    "checked_track_count": 4,
+    "netlist_unchanged": true
+  },
+  "cleanup": {
+    "created_ids": [
+      "109b8566582f69f0",
+      "32b5b5ce51450bdb",
+      "c2368482eb4f39d1",
+      "7ce8e6d0d141e80d"
+    ],
+    "deleted_thin_ids": [
+      "109b8566582f69f0",
+      "32b5b5ce51450bdb",
+      "c2368482eb4f39d1",
+      "7ce8e6d0d141e80d"
+    ],
+    "pngs": [
+      "C:\\git-program\\claude-hardware\\trace-coach\\docs\\images\\demo_01_guidance_500ma.png",
+      "C:\\git-program\\claude-hardware\\trace-coach\\docs\\images\\demo_02_guidance_2000ma.png",
+      "C:\\git-program\\claude-hardware\\trace-coach\\docs\\images\\demo_03_inspect_feedback.png"
+    ]
+  }
+}

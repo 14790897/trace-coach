@@ -18,3 +18,4 @@ tracecoach.config.local.json
 reports/
 .tmp/
 *.log
+.worktrees/

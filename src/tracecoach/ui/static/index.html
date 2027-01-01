@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TraceCoach · 画布布线私教</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 36 36" width="34" height="34">
+          <rect x="2" y="2" width="32" height="32" rx="8" fill="#1d5cff"/>
+          <path d="M9 25 H16 L22 19 V11 M22 19 H28" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="9" cy="25" r="2.6" fill="#ffffff"/>
+          <circle cx="22" cy="11" r="2.6" fill="#ffffff"/>
+          <circle cx="28" cy="19" r="2.6" fill="#ffffff"/>
+        </svg>
+      </span>
+      <div>
+        <h1>TraceCoach · 画布布线私教</h1>
+        <p class="brand-sub">选中一根飞线，告诉你该怎么连、为什么，并看着你画</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span id="mode-badge" class="badge badge-info">初始化中…</span>
+      <span id="source-badge" class="badge badge-neutral">source</span>
+      <label class="switch-label" title="live 模式下自动跟随嘉立创画布中选中的连线并刷新指导">
+        <input type="checkbox" id="auto-follow" checked>
+        <span>自动跟随</span>
+      </label>
+      <span id="busy-pill" class="busy-pill" hidden>处理中…</span>
+    </div>
+  </header>
+
+  <div id="alert-banner" class="alert-banner" role="alert" hidden>
+    <span id="alert-text"></span>
+    <button id="alert-close" class="alert-close" type="button" aria-label="关闭提示">×</button>
+  </div>
+
+  <div class="app-layout">
+    <!-- 左侧：目标与参数控制面板 -->
+    <aside class="left-panel" aria-label="目标与参数控制">
+      <section class="card">
+        <div class="card-head">
+          <h2><span class="step-chip">1</span> 目标连线选择</h2>
+        </div>
+        <div class="card-body stack">
+          <p id="mode-desc" class="muted small">正在加载模式信息…</p>
+
+          <label class="field">
+            <span class="field-label">按网络筛选</span>
+            <select id="net-filter">
+              <option value="">全部网络</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span class="field-label">飞线 / 待连接关系</span>
+            <select id="ratline-select" size="6" class="ratline-list"></select>
+          </label>
+
+          <div id="target-mini" class="mini-box">尚未选择目标</div>
+
+          <div class="btn-row">
+            <button id="btn-read-canvas" type="button" class="btn btn-secondary" title="读取嘉立创画布上当前鼠标选中的飞线/焊盘/走线">
+              读取画布当前选中
+            </button>
+            <button id="btn-refresh-ratlines" type="button" class="btn btn-ghost" title="重新获取当前飞线列表">
+              刷新列表
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2><span class="step-chip">2</span> 负载与补充参数</h2>
+        </div>
+        <div class="card-body stack">
+          <div class="slider-head">
+            <label for="current-slider" class="field-label">负载电流</label>
+            <output id="current-value" class="current-pill" for="current-slider">500 mA</output>
+          </div>
+          <input type="range" id="current-slider" min="50" max="3000" step="10" value="500">
+          <div class="range-scale"><span>50 mA</span><span>3000 mA</span></div>
+          <p class="hint">松手即按新电流重新估算线宽并刷新指导（50 ~ 3000 mA）。</p>
+
+          <label class="field">
+            <span class="field-label">用户补充要求（可选）</span>
+            <textarea id="user-prompt" rows="3" placeholder="例如：优先在顶层走线、尽量短直、远离右侧晶振…"></textarea>
+          </label>
+
+          <button id="btn-guide" type="button" class="btn btn-primary btn-block">生成指导</button>
+          <p class="hint">默认使用本地确定性规则引擎（IPC-2221 线宽 + 去耦拓扑），离线即可运行、无需联网。</p>
+
+          <details class="llm-details" id="llm-details">
+            <summary>高级：启用 LLM 策略顾问（可选，自动安全降级）</summary>
+            <div class="stack llm-form">
+              <label class="checkbox-line">
+                <input type="checkbox" id="llm-enabled">
+                <span>本次生成启用 LLM 策略建议</span>
+              </label>
+              <label class="field">
+                <span class="field-label">Provider</span>
+                <input type="text" id="llm-provider" placeholder="如 deepseek / moonshot / openai-compat" autocomplete="off">
+              </label>
+              <label class="field">
+                <span class="field-label">Model</span>
+                <input type="text" id="llm-model" placeholder="模型名（留空用厂商默认）" autocomplete="off">
+              </label>
+              <label class="field">
+                <span class="field-label">Base URL</span>
+                <input type="text" id="llm-base-url" placeholder="可选，如 https://api.deepseek.com/v1" autocomplete="off">
+              </label>
+              <label class="field">
+                <span class="field-label">API Key（仅内存传递，不写入日志/工程）</span>
+                <input type="password" id="llm-api-key" placeholder="留空则从服务端环境变量读取" autocomplete="off">
+              </label>
+              <p class="hint">LLM 只输出策略，坐标仍由几何引擎计算；超时或校验不通过会自动回退本地规则。</p>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2><span class="step-chip">3</span> 落铜与检查操作</h2>
+        </div>
+        <div class="card-body stack">
+          <div class="btn-grid">
+            <button id="btn-show" type="button" class="btn btn-secondary">在画布显示指导</button>
+            <button id="btn-sim-bad" type="button" class="btn btn-warn">模拟画错并检查</button>
+            <button id="btn-inspect" type="button" class="btn btn-secondary">检查当前走线</button>
+            <button id="btn-apply" type="button" class="btn btn-success">帮我落这一段铜</button>
+            <button id="btn-undo" type="button" class="btn btn-secondary">撤销上一步</button>
+            <button id="btn-clear" type="button" class="btn btn-ghost">清除叠加</button>
+          </div>
+          <div id="copper-stats" class="copper-stats"></div>
+          <div id="receipt-box" class="receipt-box"></div>
+        </div>
+      </section>
+    </aside>
+
+    <!-- 右侧：讲解、步骤、报告与画布视图 -->
+    <main class="content-area">
+      <div id="safety-notice" class="safety-notice"></div>
+
+      <section class="card overview-card">
+        <div class="card-body">
+          <div id="target-overview"></div>
+          <div id="kpi-grid" class="kpi-grid"></div>
+        </div>
+      </section>
+
+      <div class="dual-grid board-exp-grid">
+        <section class="card">
+          <div class="card-head">
+            <h2>画布视图 <span class="head-sub" id="canvas-view-sub">离线 SVG 全板图</span></h2>            <button id="btn-refresh-view" type="button" class="btn btn-small btn-secondary">刷新视图</button>
+          </div>
+          <div class="card-body">
+            <div id="board-view-box" class="board-view-box"></div>
+            <div class="legend-row">
+              <span class="lg"><i class="sw sw-plan"></i>推荐路径</span>
+              <span class="lg"><i class="sw sw-track"></i>已有/虚拟走线</span>
+              <span class="lg"><i class="sw sw-pad"></i>目标网焊盘</span>
+              <span class="lg"><i class="sw sw-zone"></i>禁走/避让区</span>
+              <span class="lg"><i class="sw sw-err"></i>检查问题点</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>为什么这样连</h2>
+          </div>
+          <div class="card-body">
+            <div id="explanation-body" class="explanation-body"></div>
+          </div>
+        </section>
+      </div>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>推荐路径局部示意图 <span class="head-sub">坐标自适应缩放（单位：mil，含途经点 / 禁走区 / 修正路径）</span></h2>
+        </div>
+        <div class="card-body">
+          <div id="local-svg-box" class="local-svg-box"></div>
+        </div>
+      </section>
+
+      <div class="dual-grid">
+        <section class="card">
+          <div class="card-head">
+            <h2>分步布线指导</h2>
+          </div>
+          <div class="card-body">
+            <ol id="steps-list" class="steps-list"></ol>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>手画走线检查报告</h2>
+            <span id="report-status-badge" class="badge badge-neutral">未检查</span>
+          </div>
+          <div class="card-body">
+            <div id="report-body"></div>
+          </div>
+        </section>
+      </div>
+
+      <div class="dual-grid">
+        <section class="card">
+          <div class="card-head">
+            <h2>安全告警与注意事项</h2>
+          </div>
+          <div class="card-body">
+            <div id="cautions-body"></div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>落线后自检清单</h2>
+          </div>
+          <div class="card-body">
+            <ul id="checks-list" class="checks-list"></ul>
+          </div>
+        </section>
+      </div>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>运行日志与画布事件</h2>
+          <button id="btn-clear-logs" type="button" class="btn btn-small btn-ghost">清空本地显示</button>
+        </div>
+        <div class="card-body">
+          <div id="logs-box" class="logs-box" aria-live="polite"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="/static/js/main.js"></script>
+</body>
+</html>

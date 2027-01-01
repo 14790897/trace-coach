@@ -648,6 +648,8 @@ class TestScriptsConstants(unittest.TestCase):
         # 过孔参数顺序：net, x, y, holeDiameter, diameter
         self.assertIn("pcb_PrimitiveVia.create(v.net, v.x, v.y, v.hole, v.diameter", scripts.APPLY_COPPER_JS)
         self.assertIn("/api/eda-event", scripts.REGISTER_EVENTS_JS)
+        self.assertIn("sys_ClientUrl.request", scripts.REGISTER_EVENTS_JS)
+        self.assertIn("encodeURIComponent", scripts.REGISTER_EVENTS_JS)
 
 
 if __name__ == '__main__':

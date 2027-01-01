@@ -19,6 +19,7 @@ import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import ThreadingHTTPServer
 from unittest import mock
@@ -559,6 +560,14 @@ class HttpServerTest(unittest.TestCase):
         self.assertFalse(p1["changed"])
         p2 = json.loads(self._get("/api/poll")[2])
         self.assertEqual(p2["events"], [])
+
+        # SYS_ClientUrl GET 查询参数方式推送（嘉立创沙箱 fetch 禁用、SYS_ClientUrl POST body 丢失时的真实通道）
+        payload = json.dumps({"event_kind": "mouse", "event_type": "selected", "selectedIds": ["prim-get-1"]}, ensure_ascii=False)
+        stg, _, bg = self._get("/api/eda-event?payload=" + urllib.parse.quote(payload, safe=""))
+        self.assertEqual(stg, 200)
+        self.assertTrue(json.loads(bg)["received"])
+        pg = json.loads(self._get("/api/poll")[2])
+        self.assertTrue(any(e["selectedIds"] == ["prim-get-1"] for e in pg["events"]))
 
     def test_05_directory_traversal_rejected(self):
         bad_paths = [

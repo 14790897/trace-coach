@@ -1415,46 +1415,52 @@ function isOverlayPrimitive(props) {
   return arr.every((p) => p && own.has(String(p.primitiveId || (typeof p.getState_PrimitiveId === 'function' ? p.getState_PrimitiveId() : '') || '')));
 }
 
-function postEvent(kind, eventType, props) {
+function postEvent(kind, eventType, props, rawType) {
   try {
     const cfg = globalThis.__tcEventConfig || { port, token };
     let summaryProps = [];
     try {
-      const arr = Array.isArray(props) ? props.slice(0, 20) : (props ? [props] : []);
+      const arr = Array.isArray(props) ? props.slice(0, 8) : (props ? [props] : []);
       summaryProps = arr.map((p) => {
         if (!p || typeof p !== 'object') return p;
         const out = {};
-        for (const k of ['primitiveId', 'primitiveType', 'net', 'x', 'y', 'padNumber', 'eventType']) {
+        for (const k of ['primitiveId', 'primitiveType', 'net', 'padNumber']) {
           if (p[k] !== undefined && (typeof p[k] !== 'object' || p[k] === null)) out[k] = p[k];
         }
         return out;
       });
     } catch (e) { summaryProps = []; }
 
-    const basePayload = {
-      token: cfg.token,
-      source: 'tracecoach-eda',
-      event_kind: kind,
-      event_type: String(eventType || ''),
-      ts: Date.now(),
-      props: summaryProps,
-    };
-
     Promise.resolve()
       .then(async () => {
+        let selIds = [];
         try {
           const ids = await Promise.resolve(eda.pcb_SelectControl.getAllSelectedPrimitives_PrimitiveId());
-          basePayload.selectedIds = asIdArray(ids);
-        } catch (e) {
-          basePayload.selectedIds = [];
+          selIds = asIdArray(ids).slice(0, 20);
+        } catch (e) { selIds = []; }
+        const basePayload = {
+          token: cfg.token || token || '',
+          source: 'tracecoach-eda',
+          event_kind: kind,
+          event_type: String(eventType || ''),
+          cb_arg_type: String(rawType === undefined ? '' : rawType).slice(0, 40),
+          ts: Date.now(),
+          selectedIds: selIds,
+          props: summaryProps,
+        };
+        // 嘉立创扩展沙箱禁用原生 fetch（抛 [pro-api] 扩展内 fetch() 方法已被禁用），
+        // 且实测 4.1.148 SYS_ClientUrl.request 会丢弃请求 body，因此用官方 SYS_ClientUrl GET + URL 查询参数推送。
+        const url = 'http://127.0.0.1:' + cfg.port + '/api/eda-event?payload=' + encodeURIComponent(JSON.stringify(basePayload));
+        if (eda.sys_ClientUrl && typeof eda.sys_ClientUrl.request === 'function') {
+          try {
+            await eda.sys_ClientUrl.request(url, 'GET', undefined, { headers: { 'Content-Type': 'application/json' } });
+            return;
+          } catch (e1) {}
         }
-        return fetch('http://127.0.0.1:' + cfg.port + '/api/eda-event', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(basePayload),
-        });
+        if (typeof fetch === 'function') {
+          try { await fetch('http://127.0.0.1:' + cfg.port + '/api/eda-event', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(basePayload) }); } catch (e2) {}
+        }
       })
-      .then(() => {})
       .catch(() => {});
   } catch (e) {}
 }
@@ -1479,11 +1485,11 @@ for (const spec of idsToAdd) {
           const timers = globalThis.__tcEventTimers || (globalThis.__tcEventTimers = {});
           if (timers[spec.id]) clearTimeout(timers[spec.id]);
           timers[spec.id] = setTimeout(() => {
-            try { postEvent(spec.kind, eventType, props); } catch (e) {}
+            try { postEvent(spec.kind, spec.type, props, eventType); } catch (e) {}
           }, 300);
           return;
         }
-        postEvent(spec.kind, eventType, props);
+        postEvent(spec.kind, spec.type, props, eventType);
       } catch (e) {}
     };
     if (spec.via === 'mouse') {

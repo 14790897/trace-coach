@@ -53,6 +53,12 @@
 ### 7. 真机演示录制准备中的交互改进（2027-01-01 19:25）
 - 在录制画布真机鼠标点击链路时实测发现：用户在嘉立创画布上**单击单个焊盘/器件**时，`SelectedTarget.start == end`，原逻辑直接按起终点重合处理，只在画布上画出约 10mil 的原地短线，指导价值不高；另外画布中飞线太细时鼠标点击容易落到器件本体（如 Type-C 连接器 `J1`）而选中 `component`。
 - 改进 `Coach.make_plan`：新增 `_normalize_point_target`，当单点目标（焊盘/器件/引脚且起点≈终点）被选中时，优先在 `board.ratslines` 中找与该脚相连的同网络飞线并取**对端焊盘作为待连目标**（无飞线时退到最近同网其它焊盘）；`CoachApp._build_plan` 同步 `self.target = plan.target`，保证右侧 UI 目标卡、步骤文案与画布走廊一致。
-- 实测链路同时确认：画布真实鼠标点击焊盘 → `selected` 事件推送（`start_event_push`）/ 轮询 → `CoachApp` 自动跟随并更新 UI DOM 全链路可用（本机实测约 11.6s 完成一轮）。
-- 新增 `tests/test_pad_peer_guidance.py` **4 项测试**（单焊盘解析飞线对端、器件单点解析、飞线目标不受影响、离线 `CoachApp.target` 同步）。
-- 录制前联调还发现：`poll_events` 在 `event_push_enabled=True`（画布事件推送已生效）时仍每 4 秒兜底调用一次 `es.selection()`（拉起 CLI `invoke` 并全程持有 `app._lock` 数秒），导致与右侧 UI 按钮点击抢锁、交互发涩。改为**推送已启用时仅由真实推送的选中事件触发画布读取**（推送未启用时仍保留 4 秒兜底轮询），并在 `tests/test_ui_server.py` 新增 `test_26` 覆盖「无事件零读取 / 真实事件立即读取 / 关推送恢复兜底」三种情况；`run_cases.py` 已将新测试组纳入 T3/T5，全仓离线测试达 **149 项全过**（1 项在线开关跳过）。
+- 真机鼠标点击焊盘能稳定选中对应 `primitiveId` 并触发目标切换（本机实测约 11.6s 一轮；事后复盘确认当时触发读取的是 4 秒兜底轮询而非事件推送，推送通道在下一节第 8 节才定位并修好）。
+- 录制前联调还发现：`poll_events` 在 `auto_follow=True` 时即使已注册事件推送也仍每 4 秒兜底调用一次 `es.selection()`（拉起 CLI `invoke` 并全程持有 `app._lock` 数秒），导致与右侧 UI 按钮点击抢锁、交互发涩。改为**推送已启用时仅由真实推送的选中事件触发画布读取**（推送未启用时仍保留 4 秒兜底轮询），并在 `tests/test_ui_server.py` 新增 `test_26` 覆盖「无事件零读取 / 真实事件立即读取 / 关推送恢复兜底」三种情况；`run_cases.py` 已将新测试组纳入 T3/T5。
+
+### 8. 修复画布事件推送「假在线」并实测打通 selected 自动跟随（2027-01-01 晚）
+
+- 录制前用真实鼠标在画布点击焊盘联调时发现：虽然 `event_push_enabled=True`、3 个监听器均 `isEventListenerAlreadyExist=true`，但本地 HTTP 服务从未收到 `/api/eda-event`，之前观察到的「自动跟随」实际完全依赖 4 秒兜底轮询。
+- 根因定位（客户端内回显测试）：① 嘉立创扩展沙箱禁用了原生 `fetch()`，抛 `[pro-api] 扩展内 fetch() 方法已被禁用！请使用 API SYS_ClientUrl 类内的方法替代`，而原 `postEvent` 的 `.catch(() => {})` 把异常静默吞掉；② 改用 `SYS_ClientUrl.request` 后实测其 `data` 参数在 4.1.148 会被丢弃（POST body 恒为 0 字节），但 **URL 查询参数 GET 可完整送达**。
+- 修复：`REGISTER_EVENTS_JS` 的 `postEvent` 改用 `eda.sys_ClientUrl.request('.../api/eda-event?payload=' + encodeURIComponent(...), 'GET')` 推送（带实时选中图元 ID 列表），事件类型用闭包内确定的 `spec.type`；`server.py` 的 `/api/eda-event` 支持 GET `payload` 解析；`session.py` 的 `start_event_push` 校验注册 `count > 0`（失败抛出以便如实回退轮询）。
+- 离线测试：`test_eda_offline.py` 锁定 JS 使用 `sys_ClientUrl.request` 与 `encodeURIComponent`；`test_ui_server.py` 的 `test_04` 补充 `GET /api/eda-event?payload=...` 全链路断言，全量 **149 项离线测试通过**。踩坑细节同步沉淀至 `docs/cli-verified-notes.md` 第 6 节。

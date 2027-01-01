@@ -508,6 +508,9 @@ class EdaSession:
             args={"port": int(port), "token": str(token or "")},
             timeout_ms=60000,
         )
+        if not (isinstance(res, dict) and res.get("ok") and int(res.get("count") or 0) > 0):
+            self._events_registered = False
+            raise RuntimeError(f"画布事件监听器注册未成功：{res}")
         self._events_registered = True
         return res
 

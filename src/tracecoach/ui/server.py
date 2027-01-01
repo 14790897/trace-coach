@@ -1716,6 +1716,24 @@ class _CoachHandler(BaseHTTPRequestHandler):
                 return
             items = self.app.list_ratlines(net_filter=net, limit=limit)
             self._send_json(200, {"ok": True, "ratlines": items, "count": len(items)})
+        elif path == "/api/eda-event":
+            # 支持嘉立创 SYS_ClientUrl GET 查询参数推送（沙箱内 fetch 被禁用且 SYS_ClientUrl 丢 body）
+            body: dict[str, Any] = {}
+            raw_p = (qs.get("payload") or [None])[0]
+            if raw_p:
+                parsed_p = json.loads(str(raw_p))
+                if not isinstance(parsed_p, dict):
+                    raise ValueError("payload 参数解码后必须是 JSON 对象")
+                body = parsed_p
+            else:
+                body["event_kind"] = (qs.get("event_kind") or [""])[0]
+                body["event_type"] = (qs.get("event_type") or [""])[0]
+                sids = qs.get("selectedIds") or qs.get("selectedId") or []
+                body["selectedIds"] = [str(x) for x in sids if str(x)]
+                if (qs.get("token") or [None])[0] is not None:
+                    body["token"] = qs.get("token")[0]
+            self.app.handle_eda_event(body)
+            self._send_json(200, {"ok": True, "received": True})
         elif path == "/api/poll":
             af_raw = (qs.get("autoFollow") or qs.get("auto_follow") or [None])[0]
             auto: Optional[bool] = None

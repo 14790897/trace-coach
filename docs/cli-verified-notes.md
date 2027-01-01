@@ -72,3 +72,11 @@
 - **严禁并行大量创建 Electron 会话**：每个会话/窗口都会占用数百 MB 到 1GB+ 内存。在 32GB 内存机器上同时跑 4 路自动化测试各开多个会话，内存占用会飙升到 85% 以上，导致编辑器渲染进程异常退出、桥接响应变慢。
 - **建议**：涉及真实客户端的集成测试**串行执行（一次一个会话）**；只打开自己的会话并在 `finally` 中关闭；只有 `origin='cli'` 且自己创建的会话才允许关闭，`origin='user'` 的用户窗口永远不动。
 - 会话全量列表 `session list` 会汇总客户端启动以来的全部历史 closed 记录（上百条时可达 16KB 以上），频繁调用较慢；关闭自己刚创建的会话时直接按已知的 `sessionId` 执行 `session close --session <id> --destroy true` 即可（在不包含非本实例 ID 的前提下）。
+
+## 6. 扩展沙箱事件推送：fetch 被禁用、SYS_ClientUrl 丢 body（2027-01-01 晚间真机实测）
+
+- **`fetch()` 在扩展沙箱中被嘉立创禁用**：在回调中调用原生 `fetch` 会抛错 `Error: [ERROR][pro-api] 扩展内 fetch() 方法已被禁用！请使用 API SYS_ClientUrl 类内的方法替代。`。若 Promise 链里写 `.catch(() => {})` 静默吞掉异常，会出现「监听器注册成功（`isEventListenerAlreadyExist=true`），但本地 HTTP 服务一条事件都收不到」的假在线现象。
+- **`eda.sys_ClientUrl.request(url, method, data, options)` 在 4.1.148 实测会丢弃请求体**：无论 `data` 传 JSON 字符串、普通 `a=1&b=2` 还是 `FormData`，回显服务端收到的都是 `Content-Length: 0`（`Content-Type` 头能正常带上）；在 `options` 里塞 `body` 同样无效。
+- **可用通道**：改用官方允许的 `await eda.sys_ClientUrl.request('http://127.0.0.1:<port>/api/eda-event?payload=' + encodeURIComponent(JSON.stringify(obj)), 'GET')`——URL 查询参数完整送达；本仓库服务端 `/api/eda-event` 同时支持 `POST` body 与 `GET ?payload=<urlencoded json>` 两种解析方式。
+- **事件推送与轮询配合**：推送回调里用闭包内的 `spec.type`（`'selected'` / `'clearSelected'`）作为 `event_type`（不依赖回调首参枚举值），并附带实时读取的 `getAllSelectedPrimitives_PrimitiveId()`。`CoachApp` 在 `event_push_enabled=True` 时只在收到选中类事件后才调用 `es.selection()` 读取画布，避免每 4 秒空跑 CLI `invoke` 抢占 `app._lock` 导致 UI 按钮卡顿；`start_event_push` 检查返回 `count > 0`，注册失败如实把 `event_push_enabled` 置为 False 回退轮询。
+- 画布鼠标点选对象规律：细飞线中点常被器件本体遮挡或点空（鼠标命中容易选中 `Component`），**焊盘、铜走线**更容易稳定点中；对单焊盘/器件选中，`Coach` 会自动解析同网络待连飞线对端给出完整指导。

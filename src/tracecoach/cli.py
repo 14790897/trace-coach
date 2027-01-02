@@ -173,6 +173,43 @@ def cmd_ui(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_fanout(args: argparse.Namespace) -> int:
+    from tracecoach.eprj3.project import load_project
+    from tracecoach.pcb.fanout import analyze_fanout
+
+    params: dict = {}
+    if args.max_stub_mil is not None:
+        if args.max_stub_mil <= 0:
+            raise ValueError(f"--max-stub-mil 必须为正数，收到 {args.max_stub_mil}")
+        params["max_stub_mil"] = float(args.max_stub_mil)
+    pm = load_project(args.project, include_pcb=True, compute_ratslines=False)
+    board = pm.boards[0]
+    report = analyze_fanout(board, pm.topology, refdes=args.refdes, params=params)
+    payload = report.to_dict()
+    payload["ok"] = True
+    if args.json_out:
+        _write_json_file(args.json_out, payload)
+    if args.quiet_json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(report.summary)
+        for d in report.devices:
+            print(
+                f"  • {d['refdes']}（{d['footprint'] or '未知封装'}，pitch {d['pitch_mil']:g}mil"
+                f"{'，细间距' if d['is_fine_pitch'] else ''}）："
+                f"信号焊盘 {d['signal_pads']} 个，已扇出 {d['fanned_signal_pads']}、未扇出 {d['unfanned_signal_pads']}"
+                f"（完成率 {d['fanout_rate_pct']:g}%）"
+            )
+        warns = [f for f in report.findings if f.severity == "warning"]
+        for f in warns[:40]:
+            print(f"    [WARN] {f.code}: {f.message}")
+        if len(warns) > 40:
+            print(f"    … 其余 {len(warns) - 40} 条警告略，可用 --json-out 导出完整 JSON 查看")
+        if args.json_out:
+            print(f"\n扇出报告 JSON 已写入：{os.path.abspath(args.json_out)}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="tracecoach",
@@ -211,6 +248,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_ui.add_argument("--no-headless", dest="headless", action="store_false", help="live 模式打开可见的编辑器窗口")
     p_ui.add_argument("--in-place", action="store_true", help="live 模式直接操作用户工程（危险；默认复制临时副本）")
     p_ui.set_defaults(func=cmd_ui)
+
+    p_fanout = sub.add_parser("fanout", help="离线分析 .eprj3 PCB 细间距器件扇出状态与扇出质量（未扇出引脚/stub 长度/差分对称扇出）")
+    p_fanout.add_argument("--project", required=True, help=".eprj3 索引文件路径或包含它的工程目录")
+    p_fanout.add_argument("--refdes", default=None, help="只检查指定器件位号（如 U1）；缺省扫描全部细间距器件")
+    p_fanout.add_argument("--max-stub-mil", type=float, default=None, help="扇出过孔 stub 长度上限 mil（默认 80）")
+    p_fanout.add_argument("--json-out", default=None, help="把扇出报告 JSON 写到指定文件")
+    p_fanout.add_argument("--json", dest="quiet_json", action="store_true", help="只打印 JSON 到 stdout")
+    p_fanout.set_defaults(func=cmd_fanout)
     return ap
 
 

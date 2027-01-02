@@ -1151,6 +1151,22 @@ class CoachApp:
             st["undone"] = bool(receipt.get("undone", False)) if isinstance(receipt, dict) else False
             return st
 
+    def fanout_report(self, *, refdes=None, params=None) -> dict:
+        """离线/在线统一扇出分析（不修改画布；在线模式读取实时 tracks/vias）。"""
+        self._ensure_started()
+        if refdes is not None and not isinstance(refdes, str):
+            raise ValueError("refdes 必须是字符串器件位号")
+        if params is not None and not isinstance(params, dict):
+            raise ValueError("params 必须是对象")
+        with self._lock:
+            board = self._refresh_live_board()
+            from tracecoach.pcb.fanout import analyze_fanout
+            rep = analyze_fanout(board, self.topology, refdes=(refdes or None), params=params)
+            payload = rep.to_dict()
+            payload["ok"] = True
+            self._log(f"扇出检查完成：{rep.summary}")
+            return payload
+
     def clear_overlay(self) -> dict:
         self._ensure_started()
         with self._lock:
@@ -1779,6 +1795,9 @@ class _CoachHandler(BaseHTTPRequestHandler):
                 return
             items = self.app.list_ratlines(net_filter=net, limit=limit)
             self._send_json(200, {"ok": True, "ratlines": items, "count": len(items)})
+        elif path == "/api/fanout":
+            refdes = (qs.get("refdes") or [None])[0]
+            self._send_json(200, self.app.fanout_report(refdes=refdes or None))
         elif path == "/api/eda-event":
             # 支持嘉立创 SYS_ClientUrl GET 查询参数推送（沙箱内 fetch 被禁用且 SYS_ClientUrl 丢 body）
             body: dict[str, Any] = {}
@@ -1886,10 +1905,18 @@ class _CoachHandler(BaseHTTPRequestHandler):
                 )
                 self._send_json(200, res)
 
+            elif path == "/api/fanout":
+                refdes = self._pick_body(body, "refdes", "designator")
+                if refdes is not None and not isinstance(refdes, str):
+                    raise ValueError("refdes 必须是字符串器件位号")
+                params = body.get("params")
+                if params is not None and not isinstance(params, dict):
+                    raise ValueError("params 必须是对象")
+                self._send_json(200, self.app.fanout_report(refdes=refdes or None, params=params))
+
             elif path == "/api/apply":
                 res = self.app.apply_plan(save=bool(body.get("save", False)))
                 self._send_json(200, res)
-
             elif path == "/api/undo":
                 self._send_json(200, self.app.undo())
 
@@ -1907,6 +1934,7 @@ class _CoachHandler(BaseHTTPRequestHandler):
                     "select": lambda: self.do_post_delegate("/api/select", forward),
                     "guide": lambda: self.do_post_delegate("/api/guide", forward),
                     "inspect": lambda: self.do_post_delegate("/api/inspect", forward),
+                    "fanout": lambda: self.do_post_delegate("/api/fanout", forward),
                     "apply": lambda: self.do_post_delegate("/api/apply", forward),
                     "undo": lambda: self.do_post_delegate("/api/undo", forward),
                     "clear": lambda: self.do_post_delegate("/api/clear", forward),
@@ -1978,6 +2006,14 @@ class _CoachHandler(BaseHTTPRequestHandler):
                 peer_net=self._pick_body(tmp_body, "peer_net", "peerNet", "diff_peer_net"),
                 diff_skew_tol_mil=skew_tol,
             )
+        elif path == "/api/fanout":
+            refdes = self._pick_body(tmp_body, "refdes", "designator")
+            if refdes is not None and not isinstance(refdes, str):
+                raise ValueError("refdes 必须是字符串器件位号")
+            params = tmp_body.get("params")
+            if params is not None and not isinstance(params, dict):
+                raise ValueError("params 必须是对象")
+            res = self.app.fanout_report(refdes=refdes or None, params=params)
         elif path == "/api/apply":
             res = self.app.apply_plan(save=bool(tmp_body.get("save", False)))
         elif path == "/api/undo":

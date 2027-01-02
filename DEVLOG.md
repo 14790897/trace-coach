@@ -145,3 +145,14 @@
   - Issue #10 Phase 2：自动蛇形绕线（accordion）几何生成、落铜与撤销验证；差分阻抗按叠层介质/Er 反推；嘉立创原生差分 DRC 联动。
   - Issue #4（事件驱动边画自动纠偏开关）、#5（离线网表与 `sch_Netlist.getNetlist` 逐脚互证）、#6 扩充到 ≥8 样例与更多厂商、#7 社区复现任务卡与发布草稿、#8 `scripts/verify_acceptance.py` 立项目标自动核验脚本，按 ROADMAP 继续逐日推进。
 
+## 2027-01-02 晚间（用户指定新需求驱动开发，真实时间记录）
+
+### 1. Issue #10 状态核对
+- Issue #10（USB 差分等长 Phase 1）已由今日上午定时任务通过 PR #11（merge commit `4a82622`）合并关闭，`main` CI 绿；晚间本地复跑全量离线 193 项测试全过。用户随后追加要求：实现更多相关检查——点名「扇出布线」，并要求多想相关类似 Issue 一起处理与提出。
+
+### 2. 新建 Issue #13（扇出检查）与 #14（差分间距/换层对称）并实现 Issue #13
+- 公开新建 [Issue #13](https://github.com/14790897/trace-coach/issues/13)（细间距器件扇出识别与扇出质量检查）与 [Issue #14](https://github.com/14790897/trace-coach/issues/14)（差分对内耦合间距偏差与换层/伴地回流对称检查），均挂 M3 里程碑；串行逐个实现，避免分支冲突。
+- 新增 `src/tracecoach/pcb/fanout.py`（纯标准库）：封装名或 pitch（≥8 脚且 ≤32mil）识别细间距器件；SMD 焊盘仅与同层 tracks 直接接触（PTH 可跨层），BGA 盘中孔与盘边过孔识别为过孔扇出；扇出局部铜图在「焊盘中心投影点」切分接触线段后做 Dijkstra（避免起点两端直连短接铜线长度），过孔桥接在所有铜线节点入齐后建立；区分 `unfanned` / `stub_long` / `neck_thin` / `ok` / `power_plane_only`；差分 P/N 对称扇出对比（一侧未扇、`stub` 差超容差、过孔数不对称 → `diff_fanout_asymmetry`）。
+- 接入：`inspect_tracks(..., include_fanout=False)` 可选参数（默认 False 保证既有输出 100% 不变）；CLI 新增 `python src/tracecoach/cli.py fanout --project ... [--refdes U1]`；`CoachApp.fanout_report` 与 `/api/fanout`（GET/POST 与 `/api/action` `fanout`）；非铜层叠加沿用通用 warning 标注。
+- 新增 `tests/test_fanout.py` **16 项测试**全过，并入 `run_cases.py` T3（T3 109 → **125 项**），全量离线测试 193 → **209 项全过**。
+

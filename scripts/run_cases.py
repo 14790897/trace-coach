@@ -35,15 +35,16 @@ CASE_GROUPS = [
     },
     {
         "id": "T3",
-        "name": "几何避障路径规划、载流线宽、LLM 护栏回退、手画线纠偏与 USB/差分等长核对单测",
+        "name": "几何避障路径规划、载流线宽、LLM 护栏回退、手画线纠偏、USB/差分等长与扇出核对单测",
         "cmd": [
             sys.executable, "-m", "unittest",
             "tests.test_guidance", "tests.test_inspector",
             "tests.test_llm_offline", "tests.test_id_undo",
-            "tests.test_pad_peer_guidance", "tests.test_diff_length", "-v",
+            "tests.test_pad_peer_guidance", "tests.test_diff_length",
+            "tests.test_fanout", "-v",
         ],
         "needs_eda": False,
-        "expected": "109 项全部 OK（载流线宽单调、异网障碍规避、去耦途经、单引脚自动找同网飞线对端、USB/Type-C 差分配对、P/N 长度失配与手动伴生核对、短线/跨层/十字交叉/孔盘偏轴/小重叠/密集T点等边界回归、I2C/CC 安全告警不被抹掉、超时降级与密钥脱敏）",
+        "expected": "125 项全部 OK（载流线宽单调、异网障碍规避、去耦途经、单引脚自动找同网飞线对端、USB/Type-C 差分配对与长度失配、细间距扇出未扇出/stub/细颈/差分对称扇出核对、边界回归、I2C/CC 安全告警不被抹掉、超时降级与密钥脱敏）",
     },
     {
         "id": "T4",

@@ -211,6 +211,7 @@ def inspect_tracks(
     diff_skew_tol_mil: float | None = None,
     params: dict | None = None,
     peer_net: str | None = None,
+    include_fanout: bool | None = None,
 ) -> InspectReport:
     """检查用户刚画的一段或多段走线，给出 pass / warn / fail 与修正参考折线。"""
     raw_list = list(drawn_tracks or [])
@@ -436,6 +437,14 @@ def inspect_tracks(
                     break
                 if found_vertex:
                     break
+
+    # 5b. 可选：目标焊盘扇出/差分对称扇出检查（默认关闭，绝不改变未开启时的既有输出）
+    do_fanout = bool((params or {}).get("include_fanout", False)) if include_fanout is None else bool(include_fanout)
+    if do_fanout:
+        from tracecoach.pcb.fanout import analyze_fanout
+        fanout_rep = analyze_fanout(board, topology, target=target, params=params)
+        for ff in fanout_rep.findings:
+            findings.append(ff)
 
     # 汇总状态
     has_error = any(f.severity == "error" for f in findings)

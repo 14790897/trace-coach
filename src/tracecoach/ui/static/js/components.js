@@ -405,6 +405,27 @@ export function renderReport(store) {
     if (f.measured) kv.push(h('span', {}, h('b', { text: '实测' }), String(f.measured)));
     if (f.expected) kv.push(h('span', {}, h('b', { text: '期望' }), String(f.expected)));
     if (kv.length) kids.push(h('div', { class: 'finding-kv' }, ...kv));
+    const d = f.details;
+    if (d && typeof d === 'object' && d.len_p_mil !== undefined && d.len_n_mil !== undefined) {
+      const fmt = (v) => Number(v).toFixed(1);
+      const bothConn = Boolean(d.connected_p && d.connected_n);
+      kids.push(h('div', { class: 'finding-kv' },
+        h('span', {}, h('b', { text: 'P主干 ' }), `${fmt(d.len_p_mil)}mil`),
+        h('span', {}, h('b', { text: 'N主干 ' }), `${fmt(d.len_n_mil)}mil`),
+        h('span', {}, h('b', { text: 'Skew ' }), bothConn ? `${fmt(d.skew_mil)}mil` : '暂不判定（未全连通）'),
+        h('span', {}, h('b', { text: '容差 ' }), `≤${Number(d.diff_skew_tol_mil ?? 5)}mil`),
+      ));
+      kids.push(h('div', { class: 'finding-kv' },
+        h('span', {}, h('b', { text: '过孔 P/N ' }), `${Number(d.via_count_p ?? 0)}/${Number(d.via_count_n ?? 0)}`),
+        h('span', {}, h('b', { text: '主干连通 ' }), `P${d.connected_p ? '通' : '未通'}/N${d.connected_n ? '通' : '未通'}`),
+        (Number(d.disconnected_length_p_mil || 0) + Number(d.disconnected_length_n_mil || 0)) > 1
+          ? h('span', {}, h('b', { text: '未计孤岛铜 ' }), `${(Number(d.disconnected_length_p_mil || 0) + Number(d.disconnected_length_n_mil || 0)).toFixed(1)}mil`)
+          : null,
+      ));
+      if (d.boundary_note) {
+        kids.push(h('div', { class: 'small muted', text: String(d.boundary_note) }));
+      }
+    }
     list.appendChild(h('div', { class: `finding sev-${sev}` }, ...kids));
   }
   body.appendChild(list);
@@ -641,6 +662,22 @@ function buildLocalSvgMarkup(plan, data) {
 
   // 检查问题点与修正路径（先画标记与修正线，最后统一画标签保证文字在最上层）
   if (report && (report.target_net === net || !report.target_net)) {
+    // 差分 P/N 实测主干折线与长度差标签
+    for (const f of report.findings || []) {
+      if ((f.code !== 'diff_length_mismatch' && f.code !== 'diff_length_ok') || !f.details) continue;
+      const d = f.details;
+      for (const [key, col] of [['p_main_path', '#7c3aed'], ['n_main_path', '#0d9488']]) {
+        const arr = Array.isArray(d[key]) ? d[key] : [];
+        if (arr.length >= 2) {
+          const pAttr = arr.map((p) => `${n(p[0])},${n(-p[1])}`).join(' ');
+          out.push(`<polyline points="${pAttr}" fill="none" stroke="${col}" stroke-width="${n(unit * 7)}" stroke-opacity="0.65" stroke-linecap="round"/>`);
+        }
+      }
+      if (f.code === 'diff_length_ok') {
+        const ox = Number(f.position && f.position[0]), oy = -Number(f.position && f.position[1]);
+        out.push(`<text x="${n(ox)}" y="${n(oy - unit * 28)}" font-size="${n(unit * 15)}" font-weight="700" text-anchor="middle" fill="#15803d" font-family="system-ui, sans-serif" paint-order="stroke" stroke="#ffffff" stroke-width="${n(unit * 6)}">Diff OK Skew ${Number(d.skew_mil || 0).toFixed(1)}mil</text>`);
+      }
+    }
     const labeled = new Set();
     const labelOps = [];
     for (const f of report.findings || []) {
@@ -656,9 +693,13 @@ function buildLocalSvgMarkup(plan, data) {
       out.push(`<path d="M ${n(fx - unit * 7)},${n(fy - unit * 7)} L ${n(fx + unit * 7)},${n(fy + unit * 7)} M ${n(fx + unit * 7)},${n(fy - unit * 7)} L ${n(fx - unit * 7)},${n(fy + unit * 7)}" stroke="${col}" stroke-width="${n(unit * 3.5)}" stroke-linecap="round"/>`);
       if (!labeled.has(f.code)) {
         labeled.add(f.code);
-        const ly = f.severity === 'warning' ? fy + unit * 44 : fy - unit * 34;
-        const lx = f.severity === 'warning' ? fx : fx - unit * 20;
-        labelOps.push(`<text x="${n(lx)}" y="${n(ly)}" font-size="${n(unit * 15)}" font-weight="700" text-anchor="middle" fill="${col}" font-family="system-ui, sans-serif" paint-order="stroke" stroke="#ffffff" stroke-width="${n(unit * 6)}">${escapeHtml(f.code)}</text>`);
+        const isDiff = f.code === 'diff_length_mismatch';
+        const ly = isDiff ? fy - unit * 40 : (f.severity === 'warning' ? fy + unit * 44 : fy - unit * 34);
+        const lx = f.severity === 'warning' && !isDiff ? fx : fx - unit * 20;
+        const txt = isDiff && f.details
+          ? `Skew ${Number(f.details.skew_mil || 0).toFixed(1)}mil (P ${Number(f.details.len_p_mil || 0).toFixed(1)} / N ${Number(f.details.len_n_mil || 0).toFixed(1)})`
+          : f.code;
+        labelOps.push(`<text x="${n(lx)}" y="${n(ly)}" font-size="${n(unit * 15)}" font-weight="700" text-anchor="middle" fill="${col}" font-family="system-ui, sans-serif" paint-order="stroke" stroke="#ffffff" stroke-width="${n(unit * 6)}">${escapeHtml(txt)}</text>`);
       }
     }
     out.push(...labelOps);

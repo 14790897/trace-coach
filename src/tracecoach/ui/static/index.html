@@ -137,6 +137,15 @@
             <button id="btn-undo" type="button" class="btn btn-secondary">撤销上一步</button>
             <button id="btn-clear" type="button" class="btn btn-ghost">清除叠加</button>
           </div>
+          <label class="field">
+            <span class="field-label">长度对比伴生网络（可选，差分 P/N 或信号线）</span>
+            <input type="text" id="diff-peer-net" placeholder="如 USB_DM 或 I2C_SDA；留空自动按差分对配对" autocomplete="off">
+          </label>
+          <label class="field">
+            <span class="field-label">长度差容差 mil（默认 5.0，可调）</span>
+            <input type="number" id="diff-skew-tol" min="0.5" step="0.5" value="5" autocomplete="off">
+          </label>
+          <p class="hint">点「检查当前走线」按已布铜线几何总长核对 P/N 主干长度差与 skew（排除未连通支线与孤岛）；伴生未布通时提示进行中而不误报失配。估算不含过孔 stub 等效长度与回流差异，最终以嘉立创 DRC 与板厂阻抗核算为准。</p>
           <div id="copper-stats" class="copper-stats"></div>
           <div id="receipt-box" class="receipt-box"></div>
         </div>

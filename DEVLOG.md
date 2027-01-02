@@ -69,3 +69,54 @@
 - 内容覆盖：使用场景（30 根待布飞线）→ 画布点选引脚自动跟随（`R2.1 → U1.42`，约 14.5s，`netlistUnchanged=true`）→ 电流 500→2000mA 线宽 20→110mil → 模拟画错 5 错 1 警告与走线数 2→6→2 撤销、落真铜与 2→6→2 差集撤销 → 故障板 I²C 5V 上拉与 CC2 缺下拉告警 → 本地 HTTP 故障注入 4 类护栏实测 4/4 PASS → 4 家模型横测与 `run_cases.py` 现场真跑 149 项全 PASS → GitHub 连续提交与 `目标验收表`。
 - 质检：全片 12 段音频 mean 响度 -27.6~-28.7dB 一致、无削波，音画流时长差 0.02s；逐场景抽帧人工目检无乱码、无隐私窗口入镜；SRT 无密钥泄漏。
 - 发布：上传至仓库 GitHub Release [`demo-v1.0`](https://github.com/14790897/trace-coach/releases/tag/demo-v1.0)（MP4 + SRT + 封面），Release 简介、封面/片尾画面与 README 第十节均含精确话题 `#嘉立创EDA AI生态热身赛`；回填 README 与目标验收表（G10 完成，保守加权完成度 96%）。外部视频平台（如 B 站）同步前会先征得用户确认，站内提交作品待官方立项审核通过开放后办理。
+
+## 2027-01-02（Day 2：USB / 差分长度失配识别与画布纠偏提示 Phase 1 落地并真机实测）
+
+> 本日工作通过独立 `git worktree`（分支 `feat/dev-20270102`）与 Pull Request 合入 `main`；基线检查确认 `main` 原有 149 项离线测试全过、工作区干净，剩余可用内存约 7.9~8.7GB（高于 4GB 在线门槛）。
+
+### 1. 里程碑选择与起因
+- 查看 GitHub open issues（#1/#4/#5/#6/#7/#8/#9/#10），挑选 Issue **#10**（源于真实用户提问「USB 等长布线能识别吗？」）作为今日一个内聚、完整做扎实的里程碑单元，只交付其约定的 **Phase 1**（配对补全 + 长度失配识别与画布/窗口提示），明确不做也不虚报 Phase 2（自动蛇形绕线生成、阻抗叠层反推）。
+- Issue 看板清理准备：#1（交互窗口 server 与离线/在线双模式）与 #9（演示视频三段式分镜/脚本与话题）经核对代码与 `docs/演示视频说明.md`、已发布 Release 视频后确认早已完成，在 PR 合并后附证据评论关闭；#10 Phase 1 完成后关闭并在 Issue 中说明 Phase 2 边界。
+
+### 2. 实现内容（核心纯标准库、模块化小函数）
+- **配对与角色区分**：
+  - `src/tracecoach/pcb/roles.py` 新增 `usb_pin_pos_neg_group` 与 `is_usb_diff_net`：`ROLE_LABELS` 保持原 9 项不变、`classify_net` 契约不变；支持 `DP/DN`、`DP1/DN1`、`DP2/DN2`（含 `Dp1/Dn1` 大小写混合）、`USB_DP/USB_DM`、`USB1DP/USB1DM` 与 `PA12/USB1DP` 复用引脚名按组配对，同接口正反插两组不交叉。
+  - `src/tracecoach/eprj3/topology.py` 补充 `DP1/DN1`/`DP2/DN2` 网络名配对、Type-C 引脚分组配对并输出 `topology.usb_diff_nets`；单脚悬空的 `N$` 自动网不参与配对（避免把未连接的 J1 USB 脚误判成已连差分对），已连到其它器件引脚（≥2 引脚）的 `N$` 网络可正常配对。
+  - 非 USB 通用 `_P/_N`（如 `RS485_P/N`）在 `rules.py`/`coach.py` 不再硬套 USB 固定 `10mil/8mil` 文案，改为提示按目标差分阻抗（如 RS-485/CAN 120Ω、LVDS 100Ω）与板厂叠层计算间距。
+- **铜线长度图与失配核对**：新建 `src/tracecoach/pcb/diff_length.py`（约 600 行纯标准库）：
+  - `analyze_net_length`：端点容差（默认 3mil）建图，**层感知连接**（不同层之间只有同网过孔 barrel 或 PTH 金属化孔焊盘才能桥接，避免把跨层交叉走线误判连通），T 型分支与起终点锚点投影自动切分，多源 Dijkstra 求 start→goal **最短连通主干长度**；支线 `branch_length_mil` 与未连到起点的孤岛铜皮 `disconnected_length_mil`/`island_count` 分开统计，恒等式 `total = main + branch + disconnected`，绝不把断开的支线算进主干造成「假等长」；同时统计分层长度与网络/主干过孔数。
+  - 增量手画兼容：`board.tracks` 同网已有铜线与 `drawn_tracks` 按几何去重合并；本侧未连通、伴生未布线或伴生未布通时统一归入 `in_progress`（`severity='info'`）并写明原因与已画进度，绝不按 0mil 误报失配；两侧主干都连通后，等长达标出 `diff_length_ok`（`ok`），超容差出 `diff_length_mismatch`（`error` → `status='fail'`），`details` 给出 `len_p_mil`/`len_n_mil`/`skew_mil`/`diff_skew_tol_mil`/`via_count_p`/`via_count_n`/`connected_p`/`connected_n` 及几何估算边界 `boundary_note`。
+  - `inspect_tracks` 新增 `diff_skew_tol_mil`（默认 `5.0`）、`params`、`peer_net` 参数；`InspectFinding` 新增可选 `details` 字段（向后兼容）。
+- **画布叠加、Coach 与交互窗口**：
+  - `overlay.inspect_to_overlay_shapes` 对 `diff_length_mismatch` 输出层 3 `Skew 18.5mil > 5mil`、`P ... / N ...mil` 标签与小 X 标记，对 `diff_length_ok` 输出 `Diff OK` 标签（防重叠、无 NaN）；有差分结论时不画逐段重复的 `width_ok` 圆环。
+  - `Coach.make_plan` 讲解增加 `【差分长度核对】` 与边界说明，`cautions` **仅在超差时**追加长度失配提醒（正常/等长板 0 误报，LLM 空 warnings 也抹不掉）。
+  - `ui/server.py` + 零构建前端新增「长度对比伴生网络 `peer_net` + 长度差容差」输入框与 `POST /api/inspect` 参数支持；报告卡展示 P/N 主干、容差、过孔数、连通标志与边界说明（两侧未全连通时 Skew 显示「暂不判定」）；离线 SVG 全板图与局部 SVG 也渲染对应长度核对标注。
+- **可复现真机采集脚本**：新增 `scripts/demo_diff_skew_capture.py`（临时副本、`save=False`、先离线预检路径干净度、ID 差集清理铜线并轮询确认恢复基线、`finally` 只关闭自己创建的会话、全树 SHA256 校验原工程）。
+
+### 3. 实际运行的测试与真机验证结果（全部真实跑过）
+- **离线测试**：
+  - `python scripts/run_cases.py --mode offline`：T1(24) + T2(11) + T3(91) + T4(23) + T5(26) = **175 项全部 PASS**（新增 `tests/test_diff_length.py` **26 项**，已并入 `run_cases.py` T3，同时被 CI 的 `unittest discover` 自动发现）。
+  - `PYTHONPATH=src python -m unittest discover -s tests -t .`：`Ran 175 tests` → **OK**（1 项 L1 在线类在未设环境变量时按预期 skip）。
+  - 前端 JS：`node --check` 对 `components.js`/`main.js`/`api.js`/`state.js` 全部通过；用 Node 模拟 DOM 直接调用 `renderReport` 渲染 `diff_length_mismatch` 与 `diff_length_ok` 卡片冒烟通过。
+- **在线真实嘉立创 4.1.148 验证（严格串行、每次只 1 个自有会话）**：
+  - `TRACECOACH_LIVE_EDA=1 python tests/test_live_eda_cli.py`：L1 **5 项全部 OK**（45.38s，含叠加网表不变、截图、落铜/撤销、用户会话保护与原工程哈希不变）。
+  - `python scripts/demo_diff_skew_capture.py`：在临时副本上对 J1 真实 `Dp1`/`Dn1` 网络 `N$J1.A6`/`N$J1.A7` 画铜线并在线快照检查——
+    - 失配态：画布实测 P 主干 **460.0mil**、N 主干 **500.0mil**，`skew=40.0mil > 5.0mil`，`status='fail'`，检出 `diff_length_mismatch`；层 3 叠加 `netlistUnchanged=true`、截图 `demo_04_diff_skew.png`；
+    - 补偿后：清理重画补偿 P 侧后，P **500.0mil** / N **500.0mil**、`skew=0.0mil`，`status='pass'`，检出 `diff_length_ok`，`netlistUnchanged=true`，截图 `demo_05_diff_skew_pass.png`；
+    - 收尾断言全过：`overlay_remaining_tracked=0`、`test_tracks_restored_to_baseline=true`、`origin_fixture_sha256_unchanged=true`、`session_closed=true`（记录于 `docs/images/demo_diff_evidence.json`）。
+- **真实浏览器交互验收**：启动 `--offline-only --no-browser` 本地服务，用内置浏览器打开 `http://127.0.0.1:<port>`，筛选 `I2C_SCL` 飞线、在「长度对比伴生网络」输入 `I2C_SDA`、点击「帮我落这一段铜」与「检查当前走线」：界面报告正确显示伴生未布线 `in_progress`（不误报失配），DOM 中渲染出 `P主干 431.1mil / N主干 0.0mil / 容差 / 过孔 P/N / 主干连通` 与完整边界说明；控制台 0 报错。验证后已关闭浏览器标签页（关闭整个预览面板）并停止本地服务进程。
+
+### 4. 踩坑与修复（真实过程记录）
+- `overlay.py` 原逻辑把 `code` 先截断到 18 字符再比较，`diff_length_mismatch`（20 字符）被截断导致分支未命中 → 改为比较未截断的 `raw_code`（单测当场抓住）。
+- 长度图初版锚点只找容差内**端点**，走线中途穿过焊盘/锚点而锚点处无端点时漏连 → 在建图前把锚点投影切分进线段列表，使锚点成为真实图节点；中间尝试给虚拟节点挂部分边权的写法会污染 UF 等价类距离造成「捷径」，已废弃并改回真实节点切分。
+- 伴生目标端点若直接取「伴生当前铜线最近的线头」会让画了一半的伴生网络永远「自连通」，误报巨大 skew → 伴生有 ≥2 焊盘时锚定伴生真实焊盘（未连到焊盘即 `peer_incomplete`），无焊盘才用铜线端点。
+- 显式传入 `topology`（`diff_pairs=[]`）时不能再退回按焊盘 `pin_name` 兜底配对，否则把 `I2C_SCL`/`I2C_SDA` 这类非差分信号误配成对 → 仅在 `topology is None` 时启用焊盘兜底。
+- 截图目检两轮迭代：第一轮层 3 标签被防重叠推到 `C3`/`U1` 丝印上、且逐段 `width_ok` 圆环堆叠；第二轮发现层 3 覆盖折线把真实红铜走线盖住。最终去掉盖铜折线、省略重复 `width_ok` 圆环、标签固定在走线下方干净区，并目检确认清晰美观后才纳入 README。实测笔记已同步写入 `docs/cli-verified-notes.md` §3.6。
+
+### 5. 文档同步与仍未完成项
+- `README.md`：T3 命令与 91 项预期、离线 175 / 合计 180 用例说明、差分等长核对用法与边界、第 4/5 张真机实拍图；演示视频章节保留录制当日（149 项）的历史时间轴不篡改，并在测试章节注明时点差异。
+- `docs/目标验收表.md`：G4 增补差分等长核对真机实测证据与命令，G8/G9 更新实测数字与证据索引；保守加权完成度仍如实记为 **96%**（G8 细飞线直接点选限制不变，不虚加分数）。
+- **未完成（如实保留给后续里程碑）**：
+  - Issue #10 Phase 2：自动蛇形绕线（accordion）几何生成、落铜与撤销验证；差分阻抗按叠层介质/Er 反推；嘉立创原生差分 DRC 联动。
+  - Issue #4（事件驱动边画自动纠偏开关）、#5（离线网表与 `sch_Netlist.getNetlist` 逐脚互证）、#6 扩充到 ≥8 样例与更多厂商、#7 社区复现任务卡与发布草稿、#8 `scripts/verify_acceptance.py` 立项目标自动核验脚本，按 ROADMAP 继续逐日推进。
+

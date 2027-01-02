@@ -95,15 +95,15 @@
 
 ### 3. 实际运行的测试与真机验证结果（全部真实跑过）
 - **离线测试**：
-  - `python scripts/run_cases.py --mode offline`：T1(24) + T2(11) + T3(91) + T4(23) + T5(26) = **175 项全部 PASS**（新增 `tests/test_diff_length.py` **26 项**，已并入 `run_cases.py` T3，同时被 CI 的 `unittest discover` 自动发现）。
-  - `PYTHONPATH=src python -m unittest discover -s tests -t .`：`Ran 175 tests` → **OK**（1 项 L1 在线类在未设环境变量时按预期 skip）。
-  - 前端 JS：`node --check` 对 `components.js`/`main.js`/`api.js`/`state.js` 全部通过；用 Node 模拟 DOM 直接调用 `renderReport` 渲染 `diff_length_mismatch` 与 `diff_length_ok` 卡片冒烟通过。
+  - `python scripts/run_cases.py --mode offline`：T1(24) + T2(11) + T3(109) + T4(23) + T5(26) = **193 项全部 PASS**（`tests/test_diff_length.py` **44 项**全部通过，已并入 `run_cases.py` T3，同时被 CI 的 `unittest discover` 自动发现）。
+  - `PYTHONPATH=src python -m unittest discover -s tests -t .`：`Ran 193 tests` → **OK**（1 项 L1 在线类在未设环境变量时按预期 skip）。
+  - 前端 JS：`node --check` 对 `components.js`/`main.js`/`api.js`/`state.js` 全部通过；用 Node 模拟 DOM 直接调用 `renderReport` 渲染差分卡片冒烟通过，并用 Node `vm` 对 `CLEAR_OVERLAY_JS` 做「批量删除首次静默失败重试成功」与「永远删不掉如实返回残留且保留跟踪 ID」执行级单测。
 - **在线真实嘉立创 4.1.148 验证（严格串行、每次只 1 个自有会话）**：
-  - `TRACECOACH_LIVE_EDA=1 python tests/test_live_eda_cli.py`：L1 **5 项全部 OK**（45.38s，含叠加网表不变、截图、落铜/撤销、用户会话保护与原工程哈希不变）。
-  - `python scripts/demo_diff_skew_capture.py`：在临时副本上对 J1 真实 `Dp1`/`Dn1` 网络 `N$J1.A6`/`N$J1.A7` 画铜线并在线快照检查——
+  - `TRACECOACH_LIVE_EDA=1 python tests/test_live_eda_cli.py`：L1 **5 项全部 OK**（多轮重跑均通过，最新一轮 49.5s，含新版 `CLEAR_OVERLAY_JS` 重查真实图元核验 `remainingTracked=0`、用户会话保护与原工程哈希不变）。
+  - `python scripts/demo_diff_skew_capture.py`：在临时副本上对 J1 真实 `Dp1`/`Dn1` 网络名 `N$J1.A6`/`N$J1.A7`（脚本显式指定为差分核对对象）在板内开阔区画入测试铜线并在线快照检查——
     - 失配态：画布实测 P 主干 **460.0mil**、N 主干 **500.0mil**，`skew=40.0mil > 5.0mil`，`status='fail'`，检出 `diff_length_mismatch`；层 3 叠加 `netlistUnchanged=true`、截图 `demo_04_diff_skew.png`；
     - 补偿后：清理重画补偿 P 侧后，P **500.0mil** / N **500.0mil**、`skew=0.0mil`，`status='pass'`，检出 `diff_length_ok`，`netlistUnchanged=true`，截图 `demo_05_diff_skew_pass.png`；
-    - 收尾断言全过：`overlay_remaining_tracked=0`、`test_tracks_restored_to_baseline=true`、`origin_fixture_sha256_unchanged=true`、`session_closed=true`（记录于 `docs/images/demo_diff_evidence.json`）。
+    - 收尾断言全过：`overlay_remaining_tracked=0`（真实重查计算）、`layer3_counts_before == layer3_counts_after_clear`（实测均为 `{poly:0,str:0}`）、`layer3_restored_to_baseline=true`、`test_tracks_restored_to_baseline=true`、`origin_fixture_sha256_unchanged=true`、`session_closed=true`（检查 `es.close()` 返回 `True`，失败还会按自有 sid 兜底重试关闭；证据 JSON 只在全部成功后才写出，失败绝不覆盖上次好证据）。
 - **真实浏览器交互验收**：启动 `--offline-only --no-browser` 本地服务，用内置浏览器打开 `http://127.0.0.1:<port>`，筛选 `I2C_SCL` 飞线、在「长度对比伴生网络」输入 `I2C_SDA`、点击「帮我落这一段铜」与「检查当前走线」：界面报告正确显示伴生未布线 `in_progress`（不误报失配），DOM 中渲染出 `P主干 431.1mil / N主干 0.0mil / 容差 / 过孔 P/N / 主干连通` 与完整边界说明；控制台 0 报错。验证后已关闭浏览器标签页（关闭整个预览面板）并停止本地服务进程。
 
 ### 4. 踩坑与修复（真实过程记录）
@@ -113,8 +113,33 @@
 - 显式传入 `topology`（`diff_pairs=[]`）时不能再退回按焊盘 `pin_name` 兜底配对，否则把 `I2C_SCL`/`I2C_SDA` 这类非差分信号误配成对 → 仅在 `topology is None` 时启用焊盘兜底。
 - 截图目检两轮迭代：第一轮层 3 标签被防重叠推到 `C3`/`U1` 丝印上、且逐段 `width_ok` 圆环堆叠；第二轮发现层 3 覆盖折线把真实红铜走线盖住。最终去掉盖铜折线、省略重复 `width_ok` 圆环、标签固定在走线下方干净区，并目检确认清晰美观后才纳入 README。实测笔记已同步写入 `docs/cli-verified-notes.md` §3.6。
 
+### 4b. 合并前两轮独立对抗性审查与几何引擎重构（真实过程，不掩饰早期缺陷）
+- **第一轮多 agent 对抗审查（3 路只读审查 + 独立怀疑者复核）**：初版 UF 合并端点表示节点实现虽过 26 项自写测试，但审查者构造了 21 个候选边界反例并独立复现确认 **18 项真实缺陷**：
+  1. `<3mil` 短铜线段被 UF 合并成自环跳过，主干丢长度（十条 2mil 线段报 `main=0` 配一条不存在的直线 `main_path`）；
+  2. SMD L1 焊盘锚点把容差内 L2 悬空线 UF 根拉进来，无过孔也跨层连通误报 `diff_length_ok`；
+  3. 无 `net` 字段的 `extra_tracks` dict 同时被算进 self 和 peer，把伴生未布线伪造成等长通过；
+  4. 选中单根 `track` 时只量本侧一小段子长度，却与伴生全焊盘跨度比（等长对误报失配）；
+  5. 同层 X/+ 十字交叉的 LINE 图元中心线相交处未切分，物理连通的铜皮被判不连通、用 `in_progress` 掩盖失配；
+  6. 单击焊盘 `start==end` 或默认占位 `end=(0,0)` 时 `_resolve_span` 丢弃点击位置/把板原点 `(0,0)` 当终点；
+  7. 近共线堆叠走线因 0.5mil 间距允许 128 个切分点爆炸成上万子段（n=200 耗时 9.7~17s，持锁卡 UI）；
+  8. `island_count` 错用端点 UF 根计数，一个多段 L 形孤岛被算成 N 个岛；
+  9. 手动 `peer_net`/`diff_peer_net` 触发 `generic_diff_only`，把 `I2C_SCL`（含 5V 上拉告警）或 `3V3`（含 C4 去耦）策略改写成通用差分并抹掉安全告警/途经点；
+  10. `inspect_current` 从 `_guide_params` 偷读上次 `diff_peer_net` 跨目标残留，切到同名伴生网络时报 HTTP 400；
+  11. `CLEAR_OVERLAY_JS` 硬编码 `remainingTracked: 0`（审查用 Node 模拟 delete 抛错证实画布图元还在却返回已清净）；
+  12. 演示脚本忽略 `es.close()` 返回值（`close_created_session_fast` 返回 False 仍写 `session_closed: true`），且中途断言失败时 `finally` 用残缺 dict 覆盖上次好的 `demo_diff_evidence.json`。
+- **几何引擎重构（`diff_length.py` 重写为纯顶点图）**：
+  - UF 只合并同层 `≤0.05mil`（纯浮点舍入重合）的端点；每段铜线都是带精确长度的独立图边；
+  - 过孔/焊盘（SMD 严格同层+矩形内、PTH/过孔跨层+真实圆盘/矩形内）用 **0 权星型集线节点**连接盘内端点；
+  - 所有容差内端点缝合边与锚点连接边权重一律取**欧氏距离 `hypot`**（由三角不等式保证任何捷径都不可能短于真实直线几何），切分点保留精确投影坐标（不做均值移位）；
+  - 跨度规则统一：飞线/显式双点用给定跨度，单段 `track`、单焊盘 `start==end`、占位 `end=(0,0)` 两侧统一用各网规范跨度；无 `net` 增量段只归 self 侧；焊盘桥接强制同层检查；
+  - `coach.py` 限定只有自动配对且 `role='signal'` 的通用差分对才用通用差分策略，手动 `peer_net` 只输出长度对比结论；`server.py` 移除跨调用残留 peer；`CLEAR_OVERLAY_JS` 改为真实重查画布 ID 差集轮询删除并返回实测 `remainingTracked`；`scripts.py` 坑位笔记同步更新（`docs/cli-verified-notes.md` §4.6）。
+- **第二轮闭环复验 Workflow（3 个独立复核 agent 重跑原 18 组反例 + 新图引擎新边界扫描）**：
+  - 确认 **17/18 原问题完全修复**，同时指出 #2 的一个变体（SMD 锚点直接找最近端点时未限层）与 5 个新边界：偏轴穿过孔盘环但未切分、小于 3mil 容差的铜重叠（共线重叠 2mil / T 支线差 1.5mil 到中心线）未连、相距 0.4mil 或距端 0.9mil 的紧密 T 型点被切分过滤、手动 `peer_net` 模式把伴生走线误报 `short_risk`。
+  - 逐一修复（锚点 SMD 矩形层约束与最近端点层约束、线段中心线进入孔盘半径即投影切分、欧氏距离权重的缝合边处理 `<tol` 小重叠同时靠三角不等式杜绝丢长度、保留精确 tap 参数不抽稀移位、`inspector` 显式 `peer_net` 模式下将伴生线从目标短路/线宽判定中分离但仍传入长度核对）。
+  - 全部场景固化为 `TestAdversarialRegression` **18 个回归测试方法**（`test_diff_length.py` 达 **44 项全过**），并用审查报告原始坐标直跑探针确认（跨层变体 `connected=False`、偏轴过孔 `main=100.0`、0.4mil 密集 tap `branch=60.0/disc=0/islands=0`）；随后离线 193 项与真机 L1、差分采集脚本全部复跑通过后才提交 PR。
+
 ### 5. 文档同步与仍未完成项
-- `README.md`：T3 命令与 91 项预期、离线 175 / 合计 180 用例说明、差分等长核对用法与边界、第 4/5 张真机实拍图；演示视频章节保留录制当日（149 项）的历史时间轴不篡改，并在测试章节注明时点差异。
+- `README.md`：T3 命令与 109 项预期、离线 193 / 合计 198 用例说明、差分等长核对用法与边界、第 4/5 张真机实拍图；演示视频章节保留录制当日（149 项）的历史时间轴不篡改，并在测试章节注明时点差异。
 - `docs/目标验收表.md`：G4 增补差分等长核对真机实测证据与命令，G8/G9 更新实测数字与证据索引；保守加权完成度仍如实记为 **96%**（G8 细飞线直接点选限制不变，不虚加分数）。
 - **未完成（如实保留给后续里程碑）**：
   - Issue #10 Phase 2：自动蛇形绕线（accordion）几何生成、落铜与撤销验证；差分阻抗按叠层介质/Er 反推；嘉立创原生差分 DRC 联动。

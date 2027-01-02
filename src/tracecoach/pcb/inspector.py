@@ -213,8 +213,12 @@ def inspect_tracks(
     peer_net: str | None = None,
 ) -> InspectReport:
     """检查用户刚画的一段或多段走线，给出 pass / warn / fail 与修正参考折线。"""
-    segs = _normalize_tracks(drawn_tracks)
-    raw_count = len(list(drawn_tracks or []))
+    raw_list = list(drawn_tracks or [])
+    segs_all = _normalize_tracks(raw_list)
+    peer_clean = peer_net.strip() if isinstance(peer_net, str) else ""
+    # 显式 peer_net 模式下允许调用方把伴生网络的增量铜线一并放入 drawn_tracks：伴生线段不当作目标网络短接/错线
+    segs = [s for s in segs_all if not (peer_clean and s.net == peer_clean)]
+    raw_count = len(segs)
     net = target.net or (target.nets[0] if target.nets else "")
     if not net and segs:
         net = segs[0].net
@@ -344,7 +348,7 @@ def inspect_tracks(
         skew_tol = DEFAULT_DIFF_SKEW_TOL_MIL
     diff_ev = evaluate_diff_pair(
         board, net, topology,
-        drawn_tracks=drawn_tracks, target=target,
+        drawn_tracks=raw_list, target=target,
         diff_skew_tol_mil=skew_tol, tolerance_mil=DEFAULT_ENDPOINT_TOL_MIL,
         peer_net=peer_net,
     ) if net else None

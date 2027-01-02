@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 import sys
 import threading
@@ -263,14 +264,23 @@ class TestNetLengthGraph(unittest.TestCase):
     def test_layer_bridge_requires_via_or_pth(self):
         # L1 与 L2 在 (50,0) 相交但无过孔 -> 不能算连通
         p1 = [_seg("USB_DP", 0, 0, 50, 0, layer=1), _seg("USB_DP", 50, 0, 100, 0, layer=2)]
-        board, _topo, target = _pair_fixture(p1, [_seg("USB_DM", 0, 30, 100, 30)])
-        st = analyze_net_length(board, "USB_DP", target=target)
+        b0 = BoardModel(
+            pads=[
+                Pad(primitive_id="ps", net="USB_DP", x=0, y=0, width=20, height=20, layer=1),
+                Pad(primitive_id="pe", net="USB_DP", x=100, y=0, width=20, height=20, layer=2),
+                Pad(primitive_id="ns", net="USB_DM", x=0, y=30, width=20, height=20, layer=1),
+                Pad(primitive_id="ne", net="USB_DM", x=100, y=30, width=20, height=20, layer=1),
+            ],
+            tracks=p1 + [_seg("USB_DM", 0, 30, 100, 30, layer=1)],
+        )
+        target = SelectedTarget(kind="ratline", net="USB_DP", start=(0.0, 0.0), end=(100.0, 0.0))
+        st = analyze_net_length(b0, "USB_DP", target=target)
         self.assertFalse(st.connected)
         self.assertEqual(st.main_length_mil, 0.0)
 
         # 加上 (50,0) 过孔 -> 跨层桥接成功，分层长度分别 50mil，过孔数 1
-        board.vias.append(Via(primitive_id="v1", net="USB_DP", x=50, y=0, diameter=24, hole_diameter=12))
-        st2 = analyze_net_length(board, "USB_DP", target=target)
+        b0.vias.append(Via(primitive_id="v1", net="USB_DP", x=50, y=0, diameter=24, hole_diameter=12))
+        st2 = analyze_net_length(b0, "USB_DP", target=target)
         self.assertTrue(st2.connected)
         self.assertAlmostEqual(st2.main_length_mil, 100.0, places=2)
         self.assertEqual(st2.via_count, 1)
@@ -747,6 +757,582 @@ class TestRolesRulesCoachAndOverlay(unittest.TestCase):
                 srv.server_close()
         finally:
             app.close()
+
+
+class TestAdversarialRegression(unittest.TestCase):
+    """针对独立对抗审查复现并确认的边界缺陷编写的回归测试（每条对应一类真实复现根因）。"""
+
+    def test_r01_sub_tol_short_segments_not_dropped(self):
+        # 十条 2mil 短线串联（每条 < 默认 3mil 容差；无焊盘纯铜线）：主干必须是 20mil 而不是 0 或丢段
+        p = [_seg("USB_DP", i * 2.0, 0, (i + 1) * 2.0, 0) for i in range(10)]
+        n = [_seg("USB_DM", 0, 30, 20, 30)]
+        board = BoardModel(tracks=p + n, pads=[])
+        topo = TopologyInfo(diff_pairs=[["USB_DP", "USB_DM"]], usb_diff_nets=["USB_DP", "USB_DM"])
+        target = SelectedTarget(kind="ratline", net="USB_DP", start=(0, 0), end=(20, 0))
+        st = analyze_net_length(board, "USB_DP", target=target)
+        self.assertTrue(st.connected)
+        self.assertAlmostEqual(st.main_length_mil, 20.0, places=2)
+        path_len = sum(math.hypot(st.main_path[i][0] - st.main_path[i - 1][0], st.main_path[i][1] - st.main_path[i - 1][1]) for i in range(1, len(st.main_path)))
+        self.assertAlmostEqual(path_len, st.main_length_mil, places=1)
+        rep = inspect_tracks(board, target, p, topo)
+        self.assertIn("diff_length_ok", [f.code for f in rep.findings])
+
+        # 50 + 2 + 50 短折角路线：主干必须是 102mil，不能把 2mil 段当支线丢掉
+        jog = [_seg("USB_DP", 0, 0, 50, 0), _seg("USB_DP", 50, 0, 50, 2), _seg("USB_DP", 50, 2, 100, 2)]
+        board2 = BoardModel(tracks=jog, pads=[])
+        t2 = SelectedTarget(kind="net", net="USB_DP", start=(0, 0), end=(100, 2))
+        st2 = analyze_net_length(board2, "USB_DP", target=t2)
+        self.assertTrue(st2.connected)
+        self.assertAlmostEqual(st2.main_length_mil, 102.0, places=2)
+        self.assertAlmostEqual(st2.branch_length_mil, 0.0, places=2)
+
+    def test_r02_smd_pad_anchor_never_bridges_other_layer(self):
+        # SMD L1 焊盘 (0,0)/(100,0)，L1 仅画了 (0,0)-(20,0)，L2 悬空线 (5,5)-(95,5) 无过孔：不能借 SMD 焊盘算 L2 长度
+        board = BoardModel(
+            pads=[
+                _pad("ps", "J1", "A6", "USB_DP", 0, 0),
+                _pad("pe", "U1", "33", "USB_DP", 100, 0),
+                _pad("ns", "J1", "A7", "USB_DM", 0, 60),
+                _pad("ne", "U1", "32", "USB_DM", 90, 60),
+            ],
+            tracks=[
+                _seg("USB_DP", 0, 0, 20, 0, layer=1),
+                _seg("USB_DP", 5, 5, 95, 5, layer=2),
+                _seg("USB_DM", 0, 60, 90, 60, layer=1),
+            ],
+        )
+        topo = TopologyInfo(diff_pairs=[["USB_DP", "USB_DM"]], usb_diff_nets=["USB_DP", "USB_DM"])
+        target = SelectedTarget(kind="ratline", net="USB_DP", start=(0, 0), end=(100, 0))
+        st = analyze_net_length(board, "USB_DP", target=target)
+        self.assertFalse(st.connected, msg=f"L2 悬空线被 SMD 焊盘错误桥接: {st.to_dict()}")
+        self.assertEqual(st.main_length_mil, 0.0)
+        rep = inspect_tracks(board, target, _net_tracks(board, "USB_DP"), topo)
+        self.assertNotIn("diff_length_ok", [f.code for f in rep.findings])
+
+    def test_r03_netless_drawn_tracks_never_become_peer_copper(self):
+        # 1) 无 net 的 extra_tracks dict 只能算目标网络 self，绝不能同时变成伴生 USB_DM 的铜线
+        board = BoardModel(
+            pads=[_pad("ps", "J1", "A6", "USB_DP", 0, 0), _pad("pe", "U1", "33", "USB_DP", 100, 0)],
+            tracks=[],
+        )
+        topo = TopologyInfo(diff_pairs=[["USB_DP", "USB_DM"]], usb_diff_nets=["USB_DP", "USB_DM"])
+        target = SelectedTarget(kind="ratline", net="USB_DP", start=(0, 0), end=(100, 0))
+        untagged = [{"x1": 0, "y1": 0, "x2": 100, "y2": 0, "width": 10, "layer": 1}]
+        rep = inspect_tracks(board, target, untagged, topo, peer_net="USB_DM")
+        self.assertNotIn("diff_length_ok", [f.code for f in rep.findings])
+        infs = [f for f in rep.findings if f.code == "in_progress"]
+        self.assertTrue(infs)
+        self.assertFalse(infs[0].details["has_copper_peer"])
+        self.assertEqual(infs[0].details["reason"], "peer_unrouted")
+
+        # 2) 无 net 的 L2 线段穿过 N 的 L1 断口也不应桥接伴生 N
+        board2 = BoardModel(
+            tracks=[
+                _seg("USB_DP", 0, 0, 100, 0),
+                _seg("USB_DM", 0, 30, 30, 30, layer=1),
+                _seg("USB_DM", 70, 30, 100, 30, layer=1),
+            ],
+            pads=[],
+        )
+        drawn_l2 = [{"x1": 0, "y1": 30, "x2": 100, "y2": 30, "width": 10, "layer": 2}]
+        t2 = SelectedTarget(kind="net", net="USB_DP", start=(0, 0), end=(100, 0))
+        rep2 = inspect_tracks(board2, t2, drawn_l2, topo, peer_net="USB_DM")
+        for f in rep2.findings:
+            if isinstance(f.details, dict) and f.details:
+                self.assertFalse(f.details["connected_n"], msg=str(f.details))
+
+        # 3) 正向对照：显式标 peer 网名的 drawn_tracks 确实能计入伴生（且不误报 short_risk）
+        rep3 = inspect_tracks(board2, t2, [_seg("USB_DM", 30, 30, 70, 30, layer=1)], topo, peer_net="USB_DM")
+        self.assertIn("diff_length_ok", [f.code for f in rep3.findings], msg=str(to_plain(rep3)))
+        self.assertEqual(rep3.status, "pass", msg=str(to_plain(rep3)))
+
+    def test_r04_track_kind_target_uses_canonical_span_for_both_sides(self):
+        # 真实选中中间一段 track 的返回形状：两侧等长 500mil 整网时绝不能只拿本侧 60mil 子段去比
+        p = [_seg("USB_DP", 0, 0, 200, 0), _seg("USB_DP", 200, 0, 260, 0), _seg("USB_DP", 260, 0, 500, 0)]
+        n = [_seg("USB_DM", 0, 40, 500, 40)]
+        board, topo, _t = _pair_fixture(p, n, p_end=(500, 0), n_end=(500, 40))
+        from tracecoach.eda.session import target_from_selection_dict
+        t_sel = target_from_selection_dict({
+            "kind": "track", "net": "USB_DP", "nets": ["USB_DP"], "primitive_ids": ["t_mid"],
+            "start": [200.0, 0.0], "end": [260.0, 0.0],
+        })
+        rep = inspect_tracks(board, t_sel, p, topo)
+        self.assertNotIn("diff_length_mismatch", [f.code for f in rep.findings], msg=str(to_plain(rep)))
+        f = _finding(rep, "diff_length_ok")
+        self.assertIsNotNone(f)
+        self.assertEqual(f.details["len_p_mil"], 500.0)
+        self.assertEqual(f.details["len_n_mil"], 500.0)
+        plan = make_guidance_plan(board, t_sel, topo, params={"force_local": True})
+        self.assertFalse(any("长度失配" in c for c in plan.cautions))
+
+        # 非共线转角 150mil 等长对，选中中段也不误报
+        pc = [_seg("USB_DP", 0, 0, 50, 0), _seg("USB_DP", 50, 0, 50, 50), _seg("USB_DP", 50, 50, 100, 50)]
+        nc = [_seg("USB_DM", 0, 30, 50, 30), _seg("USB_DM", 50, 30, 50, 80), _seg("USB_DM", 50, 80, 100, 80)]
+        b_c, topo_c, _ = _pair_fixture(pc, nc, p_end=(100, 50), n_end=(100, 80))
+        t_mid = SelectedTarget(kind="track", net="USB_DP", start=(50, 0), end=(50, 50))
+        rep_c = inspect_tracks(b_c, t_mid, pc, topo_c)
+        self.assertNotIn("diff_length_mismatch", [f.code for f in rep_c.findings])
+
+    def test_r05_same_layer_interior_crossings_and_overlaps_connect(self):
+        # X/+ 十字交叉的同层同网铜皮在中点电气相连（BoardModel 里是不拆开的 LINE 图元）
+        board = BoardModel(
+            pads=[_pad("ps", "J1", "A6", "USB_DP", 0, 0), _pad("pe", "U1", "33", "USB_DP", 100, 0),
+                  _pad("ns", "J1", "A7", "USB_DM", 0, 40), _pad("ne", "U1", "32", "USB_DM", 50, 160)],
+            tracks=[
+                _seg("USB_DP", 0, 0, 100, 0),
+                _seg("USB_DM", 0, 40, 100, 40),
+                _seg("USB_DM", 50, 10, 50, 160),
+            ],
+        )
+        topo = TopologyInfo(diff_pairs=[["USB_DP", "USB_DM"]], usb_diff_nets=["USB_DP", "USB_DM"])
+        st_n = analyze_net_length(board, "USB_DM", target=SelectedTarget(kind="net", net="USB_DM", start=(0, 40), end=(50, 160)))
+        self.assertTrue(st_n.connected, msg=f"十字交叉未连通: {st_n.to_dict()}")
+        self.assertAlmostEqual(st_n.main_length_mil, 170.0, places=2)
+
+        t_p = SelectedTarget(kind="ratline", net="USB_DP", start=(0, 0), end=(100, 0))
+        rep = inspect_tracks(board, t_p, _net_tracks(board, "USB_DP"), topo)
+        f = _finding(rep, "diff_length_mismatch")
+        self.assertIsNotNone(f, msg=f"真实 70mil 失配被 in_progress 掩盖: {to_plain(rep)}")
+        self.assertEqual(f.details["len_n_mil"], 170.0)
+        self.assertEqual(f.details["skew_mil"], 70.0)
+
+        # 共线重叠段 (0-60) 与 (40-100)：主干 100mil（重叠不重复计长）
+        b_ov = BoardModel(tracks=[_seg("S", 0, 0, 60, 0), _seg("S", 40, 0, 100, 0)])
+        st_ov = analyze_net_length(b_ov, "S", target=SelectedTarget(kind="net", net="S", start=(0, 0), end=(100, 0)))
+        self.assertTrue(st_ov.connected)
+        self.assertAlmostEqual(st_ov.main_length_mil, 100.0, places=2)
+
+    def test_r06_single_pad_and_zero_end_placeholder_use_canonical(self):
+        # 占位 end=(0,0)（SelectedTarget(kind='pad') 默认 end）绝不能把板原点 (0,0) 当成终点而掩盖真实失配
+        p = [_seg("USB_DP", 1000, 1050, 1500, 1050)]
+        n = [
+            _seg("USB_DM", 1000, 1100, 1000, 1250),
+            _seg("USB_DM", 1000, 1250, 1500, 1250),
+            _seg("USB_DM", 1500, 1250, 1500, 1100),
+        ]
+        board = BoardModel(
+            pads=[_pad("ps", "J1", "A6", "USB_DP", 1000, 1050), _pad("pe", "U1", "33", "USB_DP", 1500, 1050),
+                  _pad("ns", "J1", "A7", "USB_DM", 1000, 1100), _pad("ne", "U1", "32", "USB_DM", 1500, 1100)],
+            tracks=p + n,
+        )
+        topo = TopologyInfo(diff_pairs=[["USB_DP", "USB_DM"]], usb_diff_nets=["USB_DP", "USB_DM"])
+        t_default = SelectedTarget(kind="pad", net="USB_DP", start=(1000, 1050))  # end 默认 (0,0)
+        rep = inspect_tracks(board, t_default, p, topo)
+        f = _finding(rep, "diff_length_mismatch")
+        self.assertIsNotNone(f, msg=f"end=(0,0) 导致漏报失配: {to_plain(rep)}")
+        self.assertEqual(f.details["len_p_mil"], 500.0)
+        self.assertEqual(f.details["len_n_mil"], 800.0)
+        self.assertEqual(f.details["skew_mil"], 300.0)
+
+        # start==end 单焊盘点选：等长整网两侧都走规范跨度 -> 不误报失配
+        p_eq = [_seg("USB_DP", 0, 0, 100, 0)]
+        n_eq = [_seg("USB_DM", 0, 30, 100, 30)]
+        b2, topo2, _ = _pair_fixture(p_eq, n_eq)
+        t_pad = SelectedTarget(kind="pad", net="USB_DP", start=(50, 0), end=(50, 0))
+        rep2 = inspect_tracks(b2, t_pad, p_eq, topo2)
+        self.assertIn("diff_length_ok", [f.code for f in rep2.findings])
+
+    def test_r07_stacked_parallel_segments_performance_bounded(self):
+        import time
+
+        # 审查实测旧实现 n=200（1mil 间距平行贴近段）耗时 9.72s 且切出 18800 段；新模型应远快于此
+        tracks = [_seg("USB_DP", 0, i * 1.0, 100, i * 1.0) for i in range(200)]
+        board = BoardModel(tracks=tracks, pads=[])
+        t0 = time.perf_counter()
+        st = analyze_net_length(board, "USB_DP", target=SelectedTarget(kind="net", net="USB_DP", start=(0, 0), end=(100, 0)))
+        dt = time.perf_counter() - t0
+        self.assertTrue(st.connected)
+        self.assertLess(dt, 2.5, msg=f"并行贴近铜线统计耗时过长: {dt:.2f}s, subsegs={st.sub_segment_count}")
+        self.assertAlmostEqual(st.main_length_mil, 100.0, delta=10.0)
+
+    def test_r08_island_count_counts_connected_copper_islands(self):
+        # L 形两段的孤岛是一个连通铜岛而不是 2 个；再加一条不相干直线孤岛 -> 共 2 个岛
+        p = [
+            _seg("USB_DP", 0, 0, 100, 0),
+            _seg("USB_DP", 200, 0, 250, 0),
+            _seg("USB_DP", 250, 0, 250, 40),   # 第一段 L 形孤岛：长 50+40=90
+            _seg("USB_DP", 300, 0, 360, 0),    # 第二个独立孤岛：长 60
+        ]
+        n = [_seg("USB_DM", 0, 30, 100, 30)]
+        board, _topo, target = _pair_fixture(p, n)
+        st = analyze_net_length(board, "USB_DP", target=target)
+        self.assertTrue(st.connected)
+        self.assertAlmostEqual(st.main_length_mil, 100.0, places=2)
+        self.assertAlmostEqual(st.disconnected_length_mil, 150.0, places=2)
+        self.assertEqual(st.island_count, 2, msg=str(st.to_dict()))
+        self.assertAlmostEqual(st.main_length_mil + st.branch_length_mil + st.disconnected_length_mil, st.total_length_mil, places=2)
+
+    def test_r09_manual_peer_never_overwrites_role_strategy_or_safety(self):
+        # 故障板 I2C_SCL 手动对比 I2C_SDA：R2 接 5V 的安全告警必须保留，角色/标签/规则仍是 I²C
+        fix_faults = os.path.join(ROOT, "examples", "fixtures", "sensor_node_faults")
+        pm_f = load_project(fix_faults)
+        b_f = pm_f.boards[0]
+        t_i2c = SelectedTarget(kind="net", net="I2C_SCL", nets=["I2C_SCL"], start=(100, 100), end=(300, 100))
+        plan_i2c = make_guidance_plan(b_f, t_i2c, pm_f.topology, params={"force_local": True, "diff_peer_net": "I2C_SDA"})
+        self.assertEqual(plan_i2c.role, "i2c")
+        self.assertEqual(plan_i2c.role_label, "I²C 总线")
+        self.assertTrue(any("R2" in c and "5V" in c for c in plan_i2c.cautions), msg=f"I²C 5V 告警被 peer_net 抹掉: {plan_i2c.cautions}")
+        self.assertIn("5V", plan_i2c.explanation)
+        self.assertIn("长度对比核对", plan_i2c.explanation)
+        self.assertFalse(plan_i2c.secondary_paths, "手动长度对比不应给 I²C 画差分伴随线")
+
+        # 电源 3V3 手动对比：从 LDO U2 电源脚出发到 MCU U1 电源脚，载流线宽与途经去耦电容 C4 不受 peer_net 影响
+        fix_good = os.path.join(ROOT, "examples", "fixtures", "sensor_node_good")
+        pm_g = load_project(fix_good)
+        b_g = pm_g.boards[0]
+        c4_pads = [p for p in b_g.pads if p.refdes == "C4" and p.net == "3V3"]
+        u1_pads = [p for p in b_g.pads if p.refdes == "U1" and p.net == "3V3"]
+        u2_pad = next(p for p in b_g.pads if p.refdes == "U2" and p.net == "3V3")
+        cp = c4_pads[0]
+        gp = min(u1_pads, key=lambda p: (p.x - cp.x) ** 2 + (p.y - cp.y) ** 2)
+        t_pwr = SelectedTarget(kind="pad", net="3V3", nets=["3V3"], start=(u2_pad.x, u2_pad.y), end=(gp.x, gp.y))
+        p_base = make_guidance_plan(b_g, t_pwr, pm_g.topology, params={"force_local": True, "current_ma": 500})
+        p_peer = make_guidance_plan(b_g, t_pwr, pm_g.topology, params={"force_local": True, "current_ma": 500, "diff_peer_net": "I2C_SCL"})
+        self.assertEqual(p_peer.role_label, "电源分配")
+        self.assertEqual(p_peer.min_width_mil, p_base.min_width_mil)
+        self.assertEqual(p_peer.waypoints, p_base.waypoints)
+        self.assertTrue(p_peer.waypoints, "去耦途经点被手动 peer_net 清掉")
+        self.assertEqual(p_peer.secondary_paths, [])
+        # 普通键名 'peer_net' 不会误被 Coach 当成持久差分参数
+        p_plain_key = make_guidance_plan(b_g, t_pwr, pm_g.topology, params={"force_local": True, "current_ma": 500, "peer_net": "I2C_SCL"})
+        self.assertEqual(p_plain_key.waypoints, p_base.waypoints)
+        self.assertEqual(p_plain_key.role_label, "电源分配")
+
+    def test_r12_inspect_current_has_no_stale_peer_across_targets(self):
+        from tracecoach.ui.server import CoachApp
+
+        fix_faults = os.path.join(ROOT, "examples", "fixtures", "sensor_node_faults")
+        app = CoachApp(fix_faults, offline_only=True)
+        app.start_session()
+        try:
+            app.select_target(net="I2C_SCL")
+            app.guide(params={"force_local": True, "diff_peer_net": "I2C_SDA"})
+            # 切到伴生同名网络后，空 peer / 不传 peer 都绝不能再套用上次的 diff_peer_net 而抛 400
+            app.select_target(net="I2C_SDA")
+            st1 = app.inspect_current()
+            st2 = app.inspect_current(peer_net="")
+            st3 = app.inspect_current(peer_net="   ")
+            for st in (st1, st2, st3):
+                self.assertTrue(st["ok"])
+                self.assertFalse(any(isinstance(x.get("details"), dict) and x["details"].get("manual_peer") for x in st["findings"]))
+
+            # 切到无差分配对关系的电源网络，也不能静默沿用旧 peer
+            app.select_target(net="3V3")
+            st4 = app.inspect_current()
+            self.assertFalse(any(isinstance(x.get("details"), dict) and x["details"].get("manual_peer") for x in st4["findings"]))
+        finally:
+            app.close()
+
+    def test_r18_clear_overlay_js_measures_real_remaining(self):
+        import shutil
+        import subprocess
+        import tempfile
+
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("本机无 node，跳过 JS 执行级验证")
+        from tracecoach.eda.scripts import CLEAR_OVERLAY_JS
+
+        js_driver = r"""
+const vm = require('vm');
+const code = __CODE_JSON__;
+function runScenario(mode) {
+  const polyStore = new Map([['P1', { id: 'P1' }], ['P2', { id: 'P2' }]]);
+  const strStore = new Map([['S1', { id: 'S1' }]]);
+  let batchFailedOnce = false;
+  const mkApi = (store, kind) => ({
+    getAll: async () => Array.from(store.values()).map(o => ({ getState_PrimitiveId: () => o.id })),
+    delete: async (ids) => {
+      if (mode === 'never_delete') return true; // 模拟静默不删
+      if (mode === 'batch_silent_fail' && !batchFailedOnce) { batchFailedOnce = true; return true; }
+      for (const id of ids) store.delete(id);
+      return true;
+    },
+  });
+  const sandbox = {
+    setTimeout, clearTimeout, Promise, Set, Map, Array, Object, String, Number, JSON,
+    __CLI__: { args: {} },
+    eda: {
+      pcb_PrimitivePolyline: mkApi(polyStore, 'poly'),
+      pcb_PrimitiveString: mkApi(strStore, 'str'),
+    },
+  };
+  const wrapped = '(async () => {\n' + code + '\n})()';
+  const script = new vm.Script(wrapped);
+  sandbox.globalThis = sandbox;
+  // 预置本脚本之前画在画布上的叠加 ID
+  vm.createContext(sandbox);
+  sandbox.globalThis.__tcOverlay = { poly: ['P1', 'P2'], str: ['S1'] };
+  return vm.runInContext(wrapped, sandbox).then(r => ({ r, overlayState: sandbox.globalThis.__tcOverlay, leftPoly: polyStore.size, leftStr: strStore.size }));
+}
+(async () => {
+  const a = await runScenario('batch_silent_fail');
+  const b = await runScenario('never_delete');
+  console.log(JSON.stringify({ a, b }));
+})().catch(e => { console.error(e); process.exit(1); });
+""".replace("__CODE_JSON__", json.dumps(CLEAR_OVERLAY_JS))
+
+        fd, js_path = tempfile.mkstemp(suffix=".js", prefix="tc_clear_test_")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(js_driver)
+            proc = subprocess.run([node, js_path], capture_output=True, text=True, timeout=40)
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            data = json.loads(proc.stdout.strip().splitlines()[-1])
+            # 场景 A：批量删除第一次静默失败 -> 循环重试后真实清净
+            self.assertEqual(data["a"]["r"]["remainingTracked"], 0, msg=str(data["a"]))
+            self.assertTrue(data["a"]["r"]["cleared"])
+            self.assertEqual(data["a"]["leftPoly"], 0)
+            self.assertEqual(data["a"]["leftStr"], 0)
+            # 场景 B：始终删不掉 -> remainingTracked 如实 >0、cleared=False，且残留 ID 仍留在 __tcOverlay 供重试
+            self.assertGreater(data["b"]["r"]["remainingTracked"], 0)
+            self.assertFalse(data["b"]["r"]["cleared"])
+            self.assertEqual(data["b"]["r"]["remainingTracked"], data["b"]["leftPoly"] + data["b"]["leftStr"])
+            self.assertTrue(data["b"]["overlayState"]["poly"] or data["b"]["overlayState"]["str"])
+        finally:
+            try:
+                os.remove(js_path)
+            except OSError:
+                pass
+
+    def test_overlay_diff_labels_not_crowded_out_by_30_cap(self):
+        findings = [
+            InspectFinding(code="thin_track", severity="error", message="细线", position=(i * 30, 0), measured="5mil")
+            for i in range(35)
+        ]
+        findings.append(InspectFinding(
+            code="diff_length_mismatch", severity="error", message="失配", position=(50, 50),
+            details={"len_p_mil": 120.0, "len_n_mil": 101.5, "skew_mil": 18.5, "diff_skew_tol_mil": 5.0},
+        ))
+        shapes = inspect_to_overlay_shapes(InspectReport(findings=findings))
+        texts = [s["text"] for s in shapes["strings"]]
+        self.assertLessEqual(len(texts), 30)
+        self.assertIn("Skew 18.5mil > 5mil", texts)
+        self.assertIn("P 120.0 / N 101.5mil", texts)
+
+    def test_r15_r17_demo_capture_script_failure_never_overwrites_good_evidence(self):
+        import importlib.util
+        import tempfile
+        from types import SimpleNamespace
+        from unittest import mock
+
+        script_path = os.path.join(ROOT, "scripts", "demo_diff_skew_capture.py")
+        fix_good = os.path.join(ROOT, "examples", "fixtures", "sensor_node_good")
+        pm_real = load_project(fix_good)
+
+        def _load_fresh_module(tag):
+            spec = importlib.util.spec_from_file_location(f"tc_demo_diff_mod_{tag}", script_path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+        from tracecoach.pcb.inspector import inspect_tracks as real_inspect
+
+        def run_case(tag, close_ret, fail_on_second_inspect):
+            with tempfile.TemporaryDirectory(prefix="tc_demo_ut_") as td:
+                fake_root = os.path.join(td, "repo")
+                os.makedirs(os.path.join(fake_root, "examples", "fixtures", "sensor_node_good"), exist_ok=True)
+                mod = _load_fresh_module(tag)
+                mod.ROOT = fake_root
+                mod._hash_tree = lambda _d: {"a": "hash-fixed"}
+
+                class FakeEs:
+                    def __init__(self, cli=None):
+                        self.cli = SimpleNamespace(invoke=lambda *a, **k: {}, close_created_session_fast=mock.Mock(return_value=True))
+                        self.session_id = None
+
+                    def open(self, path, headless=True):
+                        self.session_id = "own-sid-" + tag
+
+                    def ensure_ready(self):
+                        return {}
+
+                    def snapshot(self):
+                        return pm_real.boards[0]
+
+                    def show_inspect(self, rep):
+                        return {"netlistUnchanged": True, "failedCount": 0}
+
+                    def clear_overlay(self):
+                        return {"cleared": True, "remainingTracked": 0}
+
+                    def capture_png(self, out_path, **kw):
+                        with open(out_path, "wb") as fh:
+                            fh.write(b"\x89PNG\r\n\x1a\n" + b"0" * 2048)
+                        return out_path
+
+                    def close(self):
+                        self.session_id = None
+                        return close_ret  # 模拟底层 close_created_session_fast 失败仍清 session_id 的情形
+
+                out_dir = os.path.join(fake_root, "docs", "images")
+                os.makedirs(out_dir, exist_ok=True)
+                sentinel_path = os.path.join(out_dir, "demo_diff_evidence.json")
+                sentinel = '{"sentinel": "previous-good-evidence"}'
+                with open(sentinel_path, "w", encoding="utf-8") as fh:
+                    fh.write(sentinel)
+
+                state = {"armed": False, "main_calls": 0}
+
+                def fake_draw_tracks(es, net, segs):
+                    state["armed"] = True
+                    return ["id1"]
+
+                def fake_inspect(board, target, segs, topo, **kw):
+                    if not state["armed"]:
+                        # 离线预演阶段始终用真实检查器结果
+                        return real_inspect(board, target, segs, topo, **kw)
+                    state["main_calls"] += 1
+                    if fail_on_second_inspect and state["main_calls"] >= 2:
+                        return InspectReport(target_net=target.net, status="pass", findings=[
+                            InspectFinding(code="width_ok", severity="ok", message="ok")
+                        ])
+                    return real_inspect(board, target, segs, topo, **kw)
+
+                fake_cli_cls = mock.Mock()
+                fake_cli_instance = SimpleNamespace(close_created_session_fast=mock.Mock(return_value=True))
+                fake_cli_cls.return_value = fake_cli_instance
+
+                with mock.patch.object(mod, "EdaSession", FakeEs), \
+                     mock.patch.object(mod, "LcedaCli", fake_cli_cls), \
+                     mock.patch.object(mod, "load_project", return_value=pm_real), \
+                     mock.patch.object(mod.shutil, "copytree", return_value=None), \
+                     mock.patch.object(mod, "_draw_tracks", side_effect=fake_draw_tracks), \
+                     mock.patch.object(mod, "_net_track_ids_live", return_value=set()), \
+                     mock.patch.object(mod, "_delete_net_ids_diff", return_value=None), \
+                     mock.patch.object(mod, "_layer3_counts_live", return_value={"poly": 0, "str": 0}), \
+                     mock.patch.object(mod, "inspect_tracks", side_effect=fake_inspect):
+                    with self.assertRaises(AssertionError):
+                        mod.main()
+
+                with open(sentinel_path, encoding="utf-8") as fh:
+                    self.assertEqual(fh.read(), sentinel, f"{tag}: 失败时覆盖了上次好证据 JSON！")
+                if not close_ret:
+                    # close() 返回 False 时必须触发按自有 sessionId 的兜底关闭重试
+                    self.assertTrue(fake_cli_instance.close_created_session_fast.called)
+                    self.assertEqual(fake_cli_instance.close_created_session_fast.call_args[0][0], "own-sid-" + tag)
+
+        run_case("close_false", close_ret=False, fail_on_second_inspect=False)
+        run_case("mid_fail", close_ret=True, fail_on_second_inspect=True)
+
+    def test_r19_anchor_on_smd_pad_never_links_l2_endpoint(self):
+        # 第一轮 #2 残留变体：L1 有 20mil 断路，L2 悬空线两端距 S/G 仅 0.5mil -> 也不能借 SMD 焊盘跨层连通
+        board = BoardModel(
+            pads=[_pad("ps", "J1", "A6", "USB_DP", 0, 0), _pad("pe", "U1", "33", "USB_DP", 100, 0),
+                  _pad("ns", "J1", "A7", "USB_DM", 0, 60), _pad("ne", "U1", "32", "USB_DM", 100, 60)],
+            tracks=[
+                _seg("USB_DP", 2, 0, 40, 0, layer=1),
+                _seg("USB_DP", 60, 0, 98, 0, layer=1),
+                _seg("USB_DP", 0.5, 0, 99.5, 0, layer=2),
+                _seg("USB_DM", 0, 60, 100, 60, layer=1),
+            ],
+        )
+        topo = TopologyInfo(diff_pairs=[["USB_DP", "USB_DM"]], usb_diff_nets=["USB_DP", "USB_DM"])
+        target = SelectedTarget(kind="ratline", net="USB_DP", start=(0, 0), end=(100, 0))
+        st = analyze_net_length(board, "USB_DP", target=target)
+        self.assertFalse(st.connected, msg=f"SMD 锚点跨层误接 L2: {st.to_dict()}")
+        rep = inspect_tracks(board, target, _net_tracks(board, "USB_DP"), topo)
+        self.assertNotIn("diff_length_ok", [f.code for f in rep.findings])
+
+        # 锚点落在 SMD 焊盘矩形之外 15mil（细长焊盘 w40 h10）-> 不能按外接圆半径错误连上焊盘星节点
+        b2 = BoardModel(
+            pads=[_pad("p0", "U1", "1", "USB_DP", 0, 0, w=40, h=10)],
+            tracks=[_seg("USB_DP", -15, 0, 50, 0, width=10, layer=1)],
+        )
+        st2 = analyze_net_length(b2, "USB_DP", target=SelectedTarget(kind="net", net="USB_DP", start=(0, 15), end=(50, 0)))
+        self.assertFalse(st2.connected, msg=f"焊盘外 15mil 锚点被圆半径误连: {st2.to_dict()}")
+
+    def test_r20_offcenter_trace_through_via_and_pth_connects(self):
+        # L1 线中心线偏移过孔中心 8mil（< 过孔半径 12mil，物理铜皮压住孔盘环）且端点不在盘内：必须切分并连上孔盘
+        board = BoardModel(
+            tracks=[
+                _seg("USB_DP", 0, 8, 100, 8, layer=1),
+                _seg("USB_DP", 50, 0, 100, 0, layer=2),
+            ],
+            vias=[Via(primitive_id="v1", net="USB_DP", x=50, y=0, diameter=24, hole_diameter=12)],
+        )
+        st = analyze_net_length(board, "USB_DP", target=SelectedTarget(kind="net", net="USB_DP", start=(0, 8), end=(100, 0)))
+        self.assertTrue(st.connected, msg=f"穿过过孔环的 L1 线未连上过孔: {st.to_dict()}")
+        self.assertAlmostEqual(st.main_length_mil, 100.0, delta=2.0)
+        self.assertEqual(st.main_via_count, 1)
+
+        # PTH 焊盘同理（30x30 盘、孔 12、走线偏移 8mil）
+        board_p = BoardModel(
+            pads=[Pad(primitive_id="pth", net="USB_DP", x=50, y=0, width=30, height=30, layer=1, hole_diameter=12)],
+            tracks=[
+                _seg("USB_DP", 0, 8, 100, 8, layer=1),
+                _seg("USB_DP", 50, 0, 100, 0, layer=2),
+            ],
+        )
+        stp = analyze_net_length(board_p, "USB_DP", target=SelectedTarget(kind="net", net="USB_DP", start=(0, 8), end=(100, 0)))
+        self.assertTrue(stp.connected, msg=f"穿过 PTH 铜盘的 L1 线未连通: {stp.to_dict()}")
+        self.assertAlmostEqual(stp.main_length_mil, 100.0, delta=2.0)
+
+    def test_r21_small_copper_overlaps_and_near_taps_connect(self):
+        # (a) 共线重叠 2mil（小于默认 3mil 容差）：两根铜皮直接重叠导通
+        ba = BoardModel(tracks=[_seg("S", 0, 0, 50, 0), _seg("S", 48, 0, 100, 0)])
+        sta = analyze_net_length(ba, "S", target=SelectedTarget(kind="net", net="S", start=(0, 0), end=(100, 0)))
+        self.assertTrue(sta.connected, msg=str(sta.to_dict()))
+        self.assertAlmostEqual(sta.main_length_mil, 100.0, delta=1.0)
+
+        # (b) T 型支线端点距主干中心线 1.5mil（10mil 宽铜皮实际重叠 8.5mil）：计入支线而不是误报孤岛
+        bb = BoardModel(tracks=[_seg("S", 0, 0, 100, 0), _seg("S", 50, 1.5, 50, 40)])
+        stb = analyze_net_length(bb, "S", target=SelectedTarget(kind="net", net="S", start=(0, 0), end=(100, 0)))
+        self.assertTrue(stb.connected)
+        self.assertAlmostEqual(stb.branch_length_mil, 40.0, delta=2.0)
+        self.assertAlmostEqual(stb.disconnected_length_mil, 0.0, delta=0.01)
+        self.assertEqual(stb.island_count, 0)
+
+        # (c) 端点间 0.5mil 铜重叠接头：连通且主干总长恰为 100mil（不重复不计少）
+        bc = BoardModel(tracks=[_seg("S", 0, 0, 50, 0), _seg("S", 50.5, 0, 100, 0)])
+        stc = analyze_net_length(bc, "S", target=SelectedTarget(kind="net", net="S", start=(0, 0), end=(100, 0)))
+        self.assertTrue(stc.connected)
+        self.assertAlmostEqual(stc.main_length_mil, 100.0, delta=0.6)
+
+    def test_r22_close_t_taps_not_shifted_or_dropped(self):
+        # (a) 相距 0.4mil 的两个精确 T 型 tap：都在主干上切出精确节点，支线 30+30=60mil，0 孤岛
+        ba = BoardModel(tracks=[
+            _seg("S", 0, 0, 100, 0),
+            _seg("S", 50.0, 0, 50.0, 30),
+            _seg("S", 50.4, 0, 50.4, -30),
+        ])
+        sta = analyze_net_length(ba, "S", target=SelectedTarget(kind="net", net="S", start=(0, 0), end=(100, 0)))
+        self.assertTrue(sta.connected)
+        self.assertAlmostEqual(sta.branch_length_mil, 60.0, delta=0.5)
+        self.assertAlmostEqual(sta.disconnected_length_mil, 0.0, delta=0.01)
+        self.assertEqual(sta.island_count, 0)
+
+        # (b) 距主干端点 0.9mil 处的 T 型 tap（铜皮重叠内）：从支线端连到主干远端必须连通且长度正确
+        bb = BoardModel(tracks=[_seg("S", 0, 0, 100, 0), _seg("S", 0.9, 0, 0.9, -20)])
+        stb = analyze_net_length(bb, "S", target=SelectedTarget(kind="net", net="S", start=(0.9, -20), end=(100, 0)))
+        self.assertTrue(stb.connected)
+        self.assertAlmostEqual(stb.main_length_mil, 119.1, delta=0.6)
+
+        # (c) 150 个 10mil 等距 T tap 不因 128 抽稀丢节点产生假孤岛
+        tracks_c = [_seg("S", 0, 0, 1500, 0)] + [_seg("S", 5 + 10 * i, 0, 5 + 10 * i, 20) for i in range(150)]
+        bc = BoardModel(tracks=tracks_c)
+        stc = analyze_net_length(bc, "S", target=SelectedTarget(kind="net", net="S", start=(0, 0), end=(1500, 0)))
+        self.assertTrue(stc.connected)
+        self.assertEqual(stc.island_count, 0, msg=f"150 tap 丢了节点: island={stc.island_count}, branch={stc.branch_length_mil}")
+        self.assertAlmostEqual(stc.branch_length_mil, 3000.0, delta=30.0)
+        self.assertAlmostEqual(stc.main_length_mil, 1500.0, places=1)
+
+    def test_r23_peer_tracks_in_drawn_no_false_short_risk(self):
+        # 手动 peer_net 模式下 drawn_tracks 混入伴生网络的线，不应被判为相对目标网络的 short_risk
+        board = BoardModel(
+            tracks=[
+                _seg("USB_DP", 0, 0, 100, 0),
+                _seg("USB_DM", 0, 30, 30, 30),
+                _seg("USB_DM", 70, 30, 100, 30),
+            ],
+        )
+        topo = TopologyInfo(diff_pairs=[["USB_DP", "USB_DM"]], usb_diff_nets=["USB_DP", "USB_DM"])
+        target = SelectedTarget(kind="net", net="USB_DP", start=(0, 0), end=(100, 0))
+        drawn_peer = [_seg("USB_DM", 30, 30, 70, 30)]
+        rep = inspect_tracks(board, target, drawn_peer, topo, peer_net="USB_DM")
+        self.assertNotIn("short_risk", [f.code for f in rep.findings])
+        self.assertEqual(rep.status, "pass", msg=str(to_plain(rep)))
+        self.assertIn("diff_length_ok", [f.code for f in rep.findings])
 
 
 if __name__ == "__main__":

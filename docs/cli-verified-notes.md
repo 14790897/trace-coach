@@ -70,6 +70,9 @@
    - 实测对命令组内通过 API `create` 的共线走线（合并后 ID 变化）调用 `undoLastCommandGroup()` 有时返回 `undone:true` 但走线并未减少。
    - **可靠幂等撤销方案**：在 `apply_plan` 落铜前记录画布已有走线 ID 集合 `S0`，撤销时计算**当前走线 ID 集合与 `S0` 的差集**，只把这些差集 ID 传给 `delete`，并轮询直到当前集合 ⊆ `S0`（永不触碰 `S0` 中原有的用户走线，重复按撤销幂等）。
 5. **落铜最小线段长度过滤**：自动路径里两点相距 <1mil 的碎线段在 `create` 时容易被吞并或合并，落铜前应过滤长度 <1mil 的微段。
+6. **叠加清除结果不要硬编码 `remainingTracked: 0`（2027-01-02 对抗审查后整改）**：
+   - 只删除 `__tcOverlay` 数组并把 `remainingTracked` 写死为 `0`，并不代表画布上的图元真的删掉了（若删除接口抛异常被吞掉、或混入幽灵 ID 导致批量 `delete` 静默失败，叠加就会残留在画布上却谎报已清净）。
+   - 本仓库 `clearTrackedOverlayIds` 已改为：重查 `pcb_PrimitivePolyline.getAll()` / `pcb_PrimitiveString.getAll()` 真实 ID 集合 → **只对当前确认存在的跟踪 ID** 做批量删除 → 轮询等待重查结果 → 对仍残留的 ID 逐个单删 → 最终以真实重查计算 `remainingTracked`，删不掉的 ID 继续保留在 `__tcOverlay` 供下次重试。
 
 ## 5. 资源与多会话安全纪律
 

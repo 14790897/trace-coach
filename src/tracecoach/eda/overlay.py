@@ -427,7 +427,12 @@ def inspect_to_overlay_shapes(report: InspectReport, overlay_layer: int = 3) -> 
         str(_field(f, "code", "") or "") in ("diff_length_mismatch", "diff_length_ok") for f in findings
     )
     if isinstance(findings, (list, tuple)):
-        for f in findings:
+        # 优先放置差分长度核对结论标签，避免在前面大量线宽/短路标签占满 30 条配额后被挤掉
+        ordered_findings = (
+            [f for f in findings if str(_field(f, "code", "") or "") in ("diff_length_mismatch", "diff_length_ok")]
+            + [f for f in findings if str(_field(f, "code", "") or "") not in ("diff_length_mismatch", "diff_length_ok")]
+        )
+        for f in ordered_findings:
             raw_code_check = str(_field(f, "code", "") or "")
             # 差分结论已给出整体长度核对结果时，跳过逐段重复的 width_ok 圆环/文字，避免堆叠遮挡走线
             if has_diff and raw_code_check == "width_ok" and str(_field(f, "severity", "") or "").lower() == "ok":

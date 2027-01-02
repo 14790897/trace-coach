@@ -885,9 +885,7 @@ class CoachApp:
             if peer_net is not None and not isinstance(peer_net, str):
                 raise ValueError("peer_net 必须是字符串网络名")
             peer_eff = peer_net.strip() if isinstance(peer_net, str) else ""
-            if not peer_eff:
-                saved_peer = self._guide_params.get("diff_peer_net")
-                peer_eff = saved_peer.strip() if isinstance(saved_peer, str) else ""
+            # 不做跨调用残留偷换：未显式传 peer_net（或传空字符串）即按自动差分对配对
             if peer_eff and peer_eff == target_net:
                 raise ValueError(f"伴生对比网络不能与目标网络相同（均为 {target_net}）")
             peer_arg = peer_eff or None

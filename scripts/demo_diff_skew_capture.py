@@ -9,7 +9,8 @@
 2. 在临时副本画布画入两条长度失配的 P/N 走线 → 在线快照 `inspect_tracks` 识别 `diff_length_mismatch`
    → 非铜层（层 3）叠加 `Skew ... > 5mil` 与 `P ... / N ...mil` 标注并截图，断言 `netlistUnchanged=True`；
 3. 对较短侧补偿等长后重新快照复检 → `diff_length_ok` 且 `status='pass'` → 截图，断言网表不变；
-4. 清理本脚本创建的叠加与铜线、关闭自己创建的会话；校验原工程文件哈希逐字节不变。
+4. 清理本脚本创建的叠加与铜线（实测层 3 图元数恢复叠加前水平、跟踪残留为 0、测试铜线回到基线），
+   关闭自己创建的会话并检查 close() 返回值；校验原工程文件哈希逐字节不变后才写出证据 JSON。
 
 输出：
   docs/images/demo_04_diff_skew.png
@@ -37,10 +38,8 @@ from tracecoach.eda.cli_client import LcedaCli
 from tracecoach.eda.overlay import inspect_to_overlay_shapes
 from tracecoach.eda.session import EdaSession
 from tracecoach.eprj3.project import load_project
-from tracecoach.guidance.rules import derive_avoid_zones
 from tracecoach.model import BoardModel, SelectedTarget, Track
 from tracecoach.pcb.inspector import inspect_tracks
-from tracecoach.pcb.router import plan_route
 
 CREATE_TRACKS_JS = r"""
 const a = __CLI__.args || {};
@@ -67,6 +66,15 @@ if (ids.length) { try { await eda.pcb_PrimitiveLine.delete(ids); } catch (e) {} 
 return ids.length;
 """
 
+LAYER3_COUNTS_JS = r"""
+const ps = (await eda.pcb_PrimitivePolyline.getAll()) || [];
+const ss = (await eda.pcb_PrimitiveString.getAll()) || [];
+let poly = 0, str = 0;
+for (const p of ps) { try { if (Number(p.getState_Layer()) === 3) poly += 1; } catch (e) {} }
+for (const s of ss) { try { if (Number(s.getState_Layer()) === 3) str += 1; } catch (e) {} }
+return { poly, str };
+"""
+
 
 def _hash_tree(root_dir: str) -> dict[str, str]:
     digests: dict[str, str] = {}
@@ -86,15 +94,6 @@ def _poly_to_tracks(net: str, pts: list, width: float = 10.0, layer: int = 1) ->
         x2, y2 = float(pts[i + 1][0]), float(pts[i + 1][1])
         if math.hypot(x2 - x1, y2 - y1) >= 1.0:
             out.append(Track(net=net, layer=layer, x1=round(x1, 2), y1=round(y1, 2), x2=round(x2, 2), y2=round(y2, 2), width=width))
-    return out
-
-
-def _concat_paths(*paths: list) -> list:
-    out: list = []
-    for path in paths:
-        for pt in path:
-            if not out or math.hypot(pt[0] - out[-1][0], pt[1] - out[-1][1]) >= 1.0:
-                out.append((round(float(pt[0]), 2), round(float(pt[1]), 2)))
     return out
 
 
@@ -130,6 +129,11 @@ def _draw_tracks(es: EdaSession, net: str, segs: list[Track]) -> list:
 def _net_track_ids_live(es: EdaSession, nets: list[str]) -> set[str]:
     ids = es.cli.invoke(es.session_id, LIST_NET_TRACK_IDS_JS, args={"nets": nets}, timeout_ms=30000)
     return {str(x) for x in (ids or []) if x}
+
+
+def _layer3_counts_live(es: EdaSession) -> dict:
+    d = es.cli.invoke(es.session_id, LAYER3_COUNTS_JS, args={}, timeout_ms=30000)
+    return {"poly": int(d.get("poly", -1)), "str": int(d.get("str", -1))} if isinstance(d, dict) else {"poly": -1, "str": -1}
 
 
 def _delete_net_ids_diff(es: EdaSession, nets: list[str], baseline_ids: set[str]) -> None:
@@ -244,14 +248,13 @@ def main() -> int:
         evidence["session_id"] = sid
         live0 = es.snapshot()
         baseline_ids = _net_track_ids_live(es, nets)
-        p0 = next(p for p in live0.pads if p.refdes == "J1" and p.number == str(pos_pin.pin_number))
-        n0 = next(p for p in live0.pads if p.refdes == "J1" and p.number == str(neg_pin.pin_number))
 
         # 1) 离线预演路径（未上画布前先确保数值与约束成立）
         p_segs, n_segs, p_fix_segs, target_p, precheck = _plan_clean_pair(live0, topo, pos_net, neg_net)
         evidence["offline_precheck"] = precheck
 
         # 2) 画布落失配铜线并在线快照检查
+        l3_before = _layer3_counts_live(es)
         ids_p1 = _draw_tracks(es, pos_net, p_segs)
         ids_n1 = _draw_tracks(es, neg_net, n_segs)
         live1 = es.snapshot()
@@ -312,34 +315,60 @@ def main() -> int:
             "created_ids": list(ids_p2) + list(ids_n2),
         }
 
-        # 4) 清理画布叠加与测试铜线并确认恢复基线
+        # 4) 清理画布叠加与测试铜线并确认恢复基线（实测层 3 图元数与剩余跟踪数双核验）
+        import time
+
         clr = es.clear_overlay()
+        l3_after = _layer3_counts_live(es)
+        for _ in range(10):
+            if l3_after == l3_before and clr.get("remainingTracked") == 0:
+                break
+            time.sleep(0.3)
+            clr = es.clear_overlay()
+            l3_after = _layer3_counts_live(es)
         _delete_net_ids_diff(es, nets, baseline_ids)
         end_ids = _net_track_ids_live(es, nets)
+        assert clr.get("cleared") is True and clr.get("remainingTracked") == 0, f"叠加跟踪 ID 未清净: {clr}"
+        assert l3_after == l3_before, f"层 3 图元数未恢复基线: before={l3_before}, after={l3_after}"
         assert end_ids == baseline_ids, f"测试铜线未完全清理: diff={end_ids ^ baseline_ids}"
         evidence["cleanup"] = {
             "overlay_remaining_tracked": clr.get("remainingTracked"),
+            "overlay_cleared_flag": clr.get("cleared"),
+            "layer3_counts_before": l3_before,
+            "layer3_counts_after_clear": l3_after,
+            "layer3_restored_to_baseline": l3_after == l3_before,
             "test_tracks_restored_to_baseline": end_ids == baseline_ids,
         }
-        es.close()
-        assert es.session_id is None
+        closed_ok = bool(es.close())
+        assert closed_ok is True and es.session_id is None, f"自有会话 close() 未成功返回 True: closed_ok={closed_ok}"
         evidence["session_closed"] = True
+        evidence["origin_fixture_sha256_unchanged"] = (_hash_tree(fix_dir) == hashes_before)
+        assert evidence["origin_fixture_sha256_unchanged"], "原工程哈希发生变化！"
         ok_exit = True
     finally:
+        own_sid = evidence.get("session_id")
         if es.session_id:
             try:
                 es.close()
             except Exception:
                 pass
+        if own_sid and not evidence.get("session_closed"):
+            # close() 返回 False 的兜底重试（仅针对本脚本自己创建的 sessionId）
+            try:
+                if cli.close_created_session_fast(own_sid, destroy=True):
+                    evidence["session_closed_after_retry"] = True
+            except Exception:
+                pass
         shutil.rmtree(tmp, ignore_errors=True)
-        hashes_after = _hash_tree(fix_dir)
-        evidence["origin_fixture_sha256_unchanged"] = (hashes_after == hashes_before)
-        if evidence["origin_fixture_sha256_unchanged"]:
-            with open(os.path.join(out_dir, "demo_diff_evidence.json"), "w", encoding="utf-8") as f:
-                json.dump(evidence, f, ensure_ascii=False, indent=2)
+        if not evidence.get("origin_fixture_sha256_unchanged"):
+            evidence["origin_fixture_sha256_unchanged"] = (_hash_tree(fix_dir) == hashes_before)
 
-    assert evidence["origin_fixture_sha256_unchanged"], "原工程哈希发生变化！"
-    assert ok_exit, "演示流程未完整完成"
+    assert ok_exit and evidence.get("session_closed") and evidence.get("origin_fixture_sha256_unchanged")
+    # 只在全流程真实成功时才写证据 JSON；失败绝不覆盖上一次好证据
+    with open(os.path.join(out_dir, "demo_diff_evidence.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(evidence, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
     print(json.dumps({
         "mismatch": evidence["mismatch"],
         "after_compensation": evidence["after_compensation"],

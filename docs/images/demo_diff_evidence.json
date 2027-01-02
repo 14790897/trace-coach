@@ -7,7 +7,7 @@
     "pos_net": "N$J1.A6",
     "neg_net": "N$J1.A7"
   },
-  "session_id": "6d95b942-61ba-4473-9caf-5d0577ef4d04",
+  "session_id": "035153a1-eba2-48fe-a98f-b9015321f6b0",
   "offline_precheck": {
     "anchor": [
       700.0,
@@ -19,6 +19,8 @@
         "neg_net": "N$J1.A7",
         "peer_net": "N$J1.A7",
         "is_usb": true,
+        "manual_peer": false,
+        "span_mode": "explicit",
         "len_p_mil": 460.0,
         "len_n_mil": 500.0,
         "skew_mil": 40.0,
@@ -101,6 +103,8 @@
         "neg_net": "N$J1.A7",
         "peer_net": "N$J1.A7",
         "is_usb": true,
+        "manual_peer": false,
+        "span_mode": "explicit",
         "len_p_mil": 500.0,
         "len_n_mil": 500.0,
         "skew_mil": 0.0,
@@ -209,14 +213,14 @@
     "canvas_track_count_p": 2,
     "canvas_track_count_n": 6,
     "created_ids": [
-      "7a7c5971c58dda75",
-      "4757732aa4d9f659",
-      "cdaa3f876703dc1e",
-      "ac27e1c619fb8079",
-      "5ef8e7393e1b6094",
-      "08ebb5df69a9d1ac",
-      "8ed5951254d2bfbe",
-      "2b46f1ec02bbb7c0"
+      "c307f05740caf283",
+      "67d2811dfa7cf557",
+      "bf37d61d16d0fed1",
+      "765117505d90cacf",
+      "91a24b25c453d1a6",
+      "ca932903bcc79f8a",
+      "dae4051497bbff3e",
+      "966bf0f57c8e4afe"
     ],
     "overlay_polyCount": 2,
     "overlay_strCount": 2,
@@ -244,22 +248,32 @@
     "png": "docs/images/demo_05_diff_skew_pass.png",
     "png_bytes": 162498,
     "created_ids": [
-      "03eada3650f6d991",
-      "0ff0e56fc0fef37b",
-      "0d2e8f2b37898f5d",
-      "9374884a91533682",
-      "73b51d82dcdab2dc",
-      "f415130542defe4b",
-      "9bd1190f6e37ec5c",
-      "e9236c454dfaa89b",
-      "84aed72c23b25dc0",
-      "d288fe0b43828286",
-      "407fad5cb16c75f5",
-      "4134f6ad4e4a3373"
+      "83b6470abb922004",
+      "c985d2a59b166e2a",
+      "91bc5771efb840a6",
+      "0fcd34f2dacded71",
+      "8035a4c1e8691881",
+      "3ccb34c031732117",
+      "63aed15ba459c8e9",
+      "534ae65beed3a467",
+      "e96e06e70c516288",
+      "66a18e337accccbc",
+      "f59be4cf7e620c5c",
+      "b4b3f4404269cd12"
     ]
   },
   "cleanup": {
     "overlay_remaining_tracked": 0,
+    "overlay_cleared_flag": true,
+    "layer3_counts_before": {
+      "poly": 0,
+      "str": 0
+    },
+    "layer3_counts_after_clear": {
+      "poly": 0,
+      "str": 0
+    },
+    "layer3_restored_to_baseline": true,
     "test_tracks_restored_to_baseline": true
   },
   "session_closed": true,

@@ -386,30 +386,72 @@ async function tcZoomRegionMils(reg, tabId) {
 
 async function clearTrackedOverlayIds() {
   const st = globalThis.__tcOverlay || { poly: [], str: [] };
-  const polyIds = Array.isArray(st.poly) ? st.poly.slice() : [];
-  const strIds = Array.isArray(st.str) ? st.str.slice() : [];
-  const delPoly = async (ids) => {
-    if (!ids.length) return;
-    try { await eda.pcb_PrimitivePolyline.delete(ids); }
-    catch (e) {
-      for (const id of ids) {
-        try { await eda.pcb_PrimitivePolyline.delete([id]); } catch (e2) {}
+  const trackedPoly = Array.isArray(st.poly) ? st.poly.map(String).filter(Boolean) : [];
+  const trackedStr = Array.isArray(st.str) ? st.str.map(String).filter(Boolean) : [];
+  const listAllIds = async (apiObj) => {
+    try {
+      const arr = (await apiObj.getAll()) || [];
+      const out = new Set();
+      for (const it of arr) {
+        const id = safeGet(it, ['getState_PrimitiveId'], '');
+        if (id) out.add(String(id));
       }
+      return out;
+    } catch (e) {
+      return null; // 查询失败返回 null，不谎称 0 残留
     }
   };
-  const delStr = async (ids) => {
-    if (!ids.length) return;
-    try { await eda.pcb_PrimitiveString.delete(ids); }
-    catch (e) {
-      for (const id of ids) {
-        try { await eda.pcb_PrimitiveString.delete([id]); } catch (e2) {}
-      }
+  let remainingPoly = trackedPoly.slice();
+  let remainingStr = trackedStr.slice();
+  let verified = false;
+  // 轮询：先按「当前确认存在的 ID」删除（避免混入幽灵 ID 导致整批 delete 静默失败），删后重查真实画布
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const curPoly = await listAllIds(eda.pcb_PrimitivePolyline);
+    const curStr = await listAllIds(eda.pcb_PrimitiveString);
+    if (curPoly === null || curStr === null) break;
+    remainingPoly = remainingPoly.filter((id) => curPoly.has(id));
+    remainingStr = remainingStr.filter((id) => curStr.has(id));
+    verified = true;
+    if (!remainingPoly.length && !remainingStr.length) break;
+    if (remainingPoly.length) {
+      try { await eda.pcb_PrimitivePolyline.delete(remainingPoly.slice()); } catch (e) {}
     }
+    if (remainingStr.length) {
+      try { await eda.pcb_PrimitiveString.delete(remainingStr.slice()); } catch (e) {}
+    }
+    await sleep(250);
+    let afterPoly = await listAllIds(eda.pcb_PrimitivePolyline);
+    let afterStr = await listAllIds(eda.pcb_PrimitiveString);
+    if (afterPoly === null || afterStr === null) break;
+    const leftPoly = remainingPoly.filter((id) => afterPoly.has(id));
+    const leftStr = remainingStr.filter((id) => afterStr.has(id));
+    for (const id of leftPoly) {
+      try { await eda.pcb_PrimitivePolyline.delete([id]); } catch (e2) {}
+    }
+    for (const id of leftStr) {
+      try { await eda.pcb_PrimitiveString.delete([id]); } catch (e2) {}
+    }
+    if (leftPoly.length || leftStr.length) await sleep(200);
+  }
+  const finalPoly = await listAllIds(eda.pcb_PrimitivePolyline);
+  const finalStr = await listAllIds(eda.pcb_PrimitiveString);
+  if (finalPoly !== null && finalStr !== null) {
+    remainingPoly = remainingPoly.filter((id) => finalPoly.has(id));
+    remainingStr = remainingStr.filter((id) => finalStr.has(id));
+    verified = true;
+  }
+  // 清不掉的 ID 继续保留在 __tcOverlay 供后续重试，不谎报已清干净
+  globalThis.__tcOverlay = { poly: remainingPoly, str: remainingStr };
+  const remainingCount = verified ? (remainingPoly.length + remainingStr.length) : (trackedPoly.length + trackedStr.length);
+  return {
+    polyCount: trackedPoly.length,
+    strCount: trackedStr.length,
+    removedCount: trackedPoly.length + trackedStr.length - remainingCount,
+    remainingTracked: remainingCount,
+    remainingPolyIds: remainingPoly,
+    remainingStrIds: remainingStr,
+    verified,
   };
-  await delPoly(polyIds);
-  await delStr(strIds);
-  globalThis.__tcOverlay = { poly: [], str: [] };
-  return { polyCount: polyIds.length, strCount: strIds.length };
 }
 
 async function readRatlineItems() {
@@ -1141,11 +1183,14 @@ CLEAR_OVERLAY_JS = _js(
     r"""
 const removed = await clearTrackedOverlayIds();
 return {
-  cleared: true,
-  remainingTracked: 0,
-  removedPolyCount: removed.polyCount,
-  removedStrCount: removed.strCount,
-  removedCount: removed.polyCount + removed.strCount,
+  cleared: removed.verified ? removed.remainingTracked === 0 : false,
+  remainingTracked: removed.remainingTracked,
+  remainingPolyCount: (removed.remainingPolyIds || []).length,
+  remainingStrCount: (removed.remainingStrIds || []).length,
+  removedPolyCount: removed.polyCount - (removed.remainingPolyIds || []).length,
+  removedStrCount: removed.strCount - (removed.remainingStrIds || []).length,
+  removedCount: removed.removedCount,
+  verified: removed.verified,
 };
 """
 )

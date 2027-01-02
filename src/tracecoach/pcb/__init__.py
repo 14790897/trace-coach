@@ -12,6 +12,11 @@ from tracecoach.pcb.router import (
     segment_intersects_rect,
 )
 from tracecoach.pcb.inspector import inspect_tracks
+from tracecoach.pcb.diff_length import (
+    analyze_net_length,
+    evaluate_diff_pair,
+    find_diff_pair,
+)
 
 __all__ = [
     "ROLE_LABELS",
@@ -25,4 +30,7 @@ __all__ = [
     "polyline_length",
     "segment_intersects_rect",
     "inspect_tracks",
+    "analyze_net_length",
+    "evaluate_diff_pair",
+    "find_diff_pair",
 ]

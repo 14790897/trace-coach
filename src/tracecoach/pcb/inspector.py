@@ -6,6 +6,11 @@ from dataclasses import dataclass
 
 from tracecoach.model import BoardModel, InspectFinding, InspectReport, SelectedTarget, Track
 from tracecoach.pcb.current import estimate_net_current_ma, trace_width_for_current
+from tracecoach.pcb.diff_length import (
+    DEFAULT_DIFF_SKEW_TOL_MIL,
+    DEFAULT_ENDPOINT_TOL_MIL,
+    evaluate_diff_pair,
+)
 from tracecoach.pcb.roles import classify_net
 from tracecoach.pcb.router import plan_route, point_to_segment_dist, segment_intersects_rect
 
@@ -203,6 +208,9 @@ def inspect_tracks(
     *,
     min_width_mil: float | None = None,
     current_ma: float | None = None,
+    diff_skew_tol_mil: float | None = None,
+    params: dict | None = None,
+    peer_net: str | None = None,
 ) -> InspectReport:
     """检查用户刚画的一段或多段走线，给出 pass / warn / fail 与修正参考折线。"""
     segs = _normalize_tracks(drawn_tracks)
@@ -326,6 +334,26 @@ def inspect_tracks(
 
     # 4. 去耦电容顺序 / 进度检查
     connected = _connected_to_goal(segs, start, goal, 3.0) if segs else False
+
+    # 4b. 差分对 P/N 已布铜长度失配核对（仅当目标属于 topology.diff_pairs 或焊盘引脚可配对时触发）
+    raw_tol = diff_skew_tol_mil
+    if raw_tol is None and isinstance(params, dict):
+        raw_tol = params.get("diff_skew_tol_mil")
+    skew_tol = _to_float(raw_tol, DEFAULT_DIFF_SKEW_TOL_MIL)
+    if skew_tol <= 0:
+        skew_tol = DEFAULT_DIFF_SKEW_TOL_MIL
+    diff_ev = evaluate_diff_pair(
+        board, net, topology,
+        drawn_tracks=drawn_tracks, target=target,
+        diff_skew_tol_mil=skew_tol, tolerance_mil=DEFAULT_ENDPOINT_TOL_MIL,
+        peer_net=peer_net,
+    ) if net else None
+    diff_covers_progress = False
+    if diff_ev is not None:
+        findings.append(diff_ev.to_finding())
+        # 差分核对已基于板级铜线给出明确连通进度/等长结论时，不再重复追加通用「尚未连通」提示
+        diff_covers_progress = True
+
     cap_ref, cap_pad = (None, None)
     if role == "power":
         cap_ref, cap_pad = _find_decoupling_cap(board, net, target, topology, strategy.via_refdes)
@@ -360,7 +388,7 @@ def inspect_tracks(
                 segment_index=-1,
                 position=start,
             ))
-    elif segs and not connected:
+    elif segs and not connected and not diff_covers_progress:
         findings.append(InspectFinding(
             code="in_progress",
             severity="info",
@@ -426,6 +454,8 @@ def inspect_tracks(
     n_warn = sum(1 for f in findings if f.severity == "warning")
     if status == "pass":
         summary = f"检查通过：{raw_count} 段走线线宽、间距与禁走区均符合 {net or '目标'} 网络要求。"
+        if diff_ev is not None and diff_ev.kind == "ok":
+            summary += f" 差分等长达标：P {diff_ev.len_p_mil:.1f}mil / N {diff_ev.len_n_mil:.1f}mil，长度差 {diff_ev.skew_mil:.1f}mil ≤ {diff_ev.tol_mil:g}mil。"
     elif status == "warn":
         summary = f"检查发现 {n_warn} 处警告（无短路/线宽错误），请查看修正建议。"
     else:

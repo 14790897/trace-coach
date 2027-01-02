@@ -8,7 +8,8 @@ from typing import Any
 
 from tracecoach.model import BoardModel, GuidancePlan, GuidanceStep, SelectedTarget, StrategySpec
 from tracecoach.pcb.current import estimate_net_current_ma, trace_width_for_current, via_recommendation
-from tracecoach.pcb.roles import ROLE_LABELS, classify_net
+from tracecoach.pcb.diff_length import evaluate_diff_pair
+from tracecoach.pcb.roles import ROLE_LABELS, classify_net, is_usb_diff_net
 from tracecoach.pcb.router import plan_route
 from tracecoach.guidance.rules import derive_avoid_zones, local_strategy
 from tracecoach.guidance.schema import validate_strategy
@@ -423,9 +424,19 @@ class Coach:
 
         net = _resolve_net(board, target)
         target = _normalize_point_target(board, target, net)
+        raw_peer = params.get("diff_peer_net") or params.get("peer_net")
+        peer_arg = raw_peer.strip() if isinstance(raw_peer, str) and raw_peer.strip() != net else None
+        diff_ev = evaluate_diff_pair(
+            board, net, topology, target=target,
+            diff_skew_tol_mil=params.get("diff_skew_tol_mil"),
+            peer_net=peer_arg,
+        )
         role = params.get("role") or classify_net(net, topology)
         if role not in ROLE_LABELS:
             role = classify_net(net, topology)
+        # 非 USB 的通用差分网络在 roles_by_net 里常为 signal，策略规则改用通用差分规则（不硬套 USB 10/8mil）
+        generic_diff_only = diff_ev is not None and role != "usb_diff"
+        rule_role = "usb_diff" if generic_diff_only else role
 
         raw_cur = params.get("current_ma")
         current_ma = estimate_net_current_ma(net, role, topology, default_ma=raw_cur)
@@ -433,7 +444,7 @@ class Coach:
             current_ma = estimate_net_current_ma(net, role, topology)
 
         target_for_rules = replace(target, net=net)
-        local_spec = local_strategy(board, target_for_rules, topology, current_ma=current_ma, role=role)
+        local_spec = local_strategy(board, target_for_rules, topology, current_ma=current_ma, role=rule_role)
 
         strategy: StrategySpec = local_spec
         source = "local-rules"
@@ -561,14 +572,24 @@ class Coach:
                 f"【禁走避让】本次标出 {len(avoid_zones)} 处禁走/避让框（SW 高频节点、晶振或板级禁布区），推荐折线已尽量绕开；"
                 "紧贴起终点 30mil 内的接触段已做起点豁免，出焊盘后请立即并入推荐走廊。"
             )
-        if role == "usb_diff":
+        if role == "usb_diff" or diff_ev is not None:
             offset = track_gap + recommended_width
             secondary_paths = [_offset_polyline(polyline, offset)]
-            explanation_lines.append(
-                f"【差分伴随示意】secondary_paths 中给出了将主路径平移 间距 track_gap+线宽 "
-                f"（{track_gap:g}+{recommended_width:g}={offset:g}mil）得到的伴随线示意位置。"
-                "注意：该伴随线仅用于示意差分 P/N 间距与平行走向，正式布线时请开启差分对布线模式成对绘制并做等长调谐。"
-            )
+            if is_usb_diff_net(net, topology):
+                explanation_lines.append(
+                    f"【差分伴随示意】secondary_paths 中给出了将主路径平移 间距 track_gap+线宽 "
+                    f"（{track_gap:g}+{recommended_width:g}={offset:g}mil）得到的伴随线示意位置。"
+                    "注意：该伴随线仅用于示意差分 P/N 间距与平行走向，正式布线时请开启差分对布线模式成对绘制并做等长调谐。"
+                )
+            else:
+                explanation_lines.append(
+                    f"【差分伴随示意】通用差分对 secondary_paths 按间距 track_gap+线宽 "
+                    f"（{offset:g}mil）给出伴随线示意位置，仅示意平行走向；"
+                    "具体线宽与对内间距请按目标差分阻抗与板厂叠层重新计算。"
+                )
+        if diff_ev is not None:
+            explanation_lines.append(f"【差分长度核对】{diff_ev.message}")
+            explanation_lines.append(f"【差分估算边界】{diff_ev.details.get('boundary_note', '')}")
         if strategy.warnings:
             explanation_lines.append("【安全与风险告警（不可忽略）】")
             for wtext in strategy.warnings:
@@ -585,18 +606,36 @@ class Coach:
                 cautions.append(f"画布上有 {sw_cnt} 处 Buck SW 高频开关节点禁走框，走线严禁穿越。")
         if route_res["used_fallback"]:
             cautions.append("存在未完全绕开障碍的参考线段（L 形兜底），落铜前请人工复核间距。")
+        if diff_ev is not None and diff_ev.caution:
+            cautions.append(diff_ev.caution)
         # 去重保持顺序
         cautions = list(dict.fromkeys(cautions))
 
         eff_params = dict(params)
         eff_params["current_ma"] = current_ma
+        if diff_ev is not None:
+            eff_params["diff_skew_tol_mil"] = diff_ev.tol_mil
+            eff_params["diff_length"] = diff_ev.details
+
+        role_label = ROLE_LABELS.get(role, "普通信号")
+        if generic_diff_only:
+            role_label = "通用差分对"
+        summary_text = strategy.summary
+        checks_role = "usb_diff" if generic_diff_only else role
+        checks = _build_checks(checks_role, net, strategy, min_width, current_ma)
+        if diff_ev is not None and diff_ev.kind in ("ok", "mismatch"):
+            st_txt = "已达标" if diff_ev.kind == "ok" else "超标需补偿"
+            checks[2] = (
+                f"③ 差分等长核对：当前 P {diff_ev.len_p_mil:.1f} / N {diff_ev.len_n_mil:.1f}mil，"
+                f"长度差 {diff_ev.skew_mil:.1f}mil（容差 ≤{diff_ev.tol_mil:g}mil，{st_txt}）？"
+            )
 
         return GuidancePlan(
             target=target,
             net=net,
             role=role,
-            role_label=ROLE_LABELS.get(role, "普通信号"),
-            summary=strategy.summary,
+            role_label=role_label,
+            summary=summary_text,
             explanation="\n".join(explanation_lines),
             steps=steps,
             min_width_mil=min_width,
@@ -612,7 +651,7 @@ class Coach:
             avoid_zones=avoid_zones,
             target_pads=target_pads,
             cautions=cautions,
-            checks=_build_checks(role, net, strategy, min_width, current_ma),
+            checks=checks,
             source=source,
             llm_meta=llm_meta,
             params=eff_params,

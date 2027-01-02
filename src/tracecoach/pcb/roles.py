@@ -30,6 +30,41 @@ _POWER_EXACT = {
     "VDDIO", "VCCIO", "VBAT", "VBUS", "VIN", "VOUT", "VBATT", "PWR", "POWER",
 }
 
+_USB_PIN_GROUPED_PREFIX_RE = re.compile(r"^USB(\d+)[_\-]?(DP|DM|DN|D\+|D-)$")
+_USB_PIN_PREFIX_RE = re.compile(r"^USB[_\-]?(DP|DM|DN|D\+|D-)(\d*)$")
+_USB_PIN_PLAIN_RE = re.compile(r"^(DP|DM|DN|D\+|D-)(\d*)$")
+_USB_POS_KINDS = {"DP", "D+"}
+
+
+def usb_pin_pos_neg_group(pin_name: str) -> tuple[str, str] | None:
+    """识别器件引脚名对应的 USB D+/D- 极性与分组，返回 ``("pos"|"neg", group)``。
+
+    支持 ``DP/DN``、``DP1/DN1``、``DP2/DN2``（含 ``Dp1/Dn1`` 大小写混合）、``D+/D-``、
+    ``USB_DP/USB_DM``、``USB_D+/USB_D-``、``USB1DP/USB1DM``，以及 MCU 复用名 ``PA12/USB1DP``。
+    ``group`` 为 ``""``（无编号通用组）或 ``"1"``/``"2"`` 等编号字符串，保证同一 Type-C 接口的
+    正反插两组（A6/A7 与 B6/B7）只在同组内配对。非差分引脚返回 None。
+    """
+    if not pin_name or not isinstance(pin_name, str):
+        return None
+    cleaned = pin_name.strip().upper().replace(" ", "")
+    for tok in cleaned.split("/"):
+        tok = tok.strip()
+        if not tok:
+            continue
+        m = _USB_PIN_GROUPED_PREFIX_RE.match(tok)
+        if m:
+            kind = "pos" if m.group(2) in _USB_POS_KINDS else "neg"
+            return (kind, m.group(1))
+        m = _USB_PIN_PREFIX_RE.match(tok)
+        if m:
+            kind = "pos" if m.group(1) in _USB_POS_KINDS else "neg"
+            return (kind, m.group(2) or "")
+        m = _USB_PIN_PLAIN_RE.match(tok)
+        if m:
+            kind = "pos" if m.group(1) in _USB_POS_KINDS else "neg"
+            return (kind, m.group(2) or "")
+    return None
+
 
 def _name_role(net: str) -> str | None:
     """按网络名启发式判断角色；判不出返回 None。"""
@@ -106,3 +141,37 @@ def classify_selection(target: SelectedTarget, topology=None) -> str:
         if isinstance(extra, dict):
             net = extra.get("net", "") or ""
     return classify_net(net, topology)
+
+
+def is_usb_diff_net(net: str, topology=None) -> bool:
+    """判断网络是否属于 USB（含 Type-C USB2.0）差分对，而非 RS-485/LVDS 等通用差分对。
+
+    - 优先看 `topology.usb_diff_nets`（拓扑分析明确归类的 USB 差分网络，支持 `N$` 自动命名网络）；
+    - 若网络出现在 `topology.diff_pairs` 中但不在 `usb_diff_nets`，按网络名中的 USB/DP/DN 特征判定，
+      避免把 `RS485_P/_N` 等通用差分对误判为 USB；
+    - 无差分对上下文时退化为网络名启发式（保持 `USB_DP`、`D+` 等既有调用兼容）。
+    """
+    raw = (net or "").strip() if isinstance(net, str) else ""
+    u = raw.upper()
+    if not u:
+        return False
+
+    usb_nets = getattr(topology, "usb_diff_nets", None) if topology is not None else None
+    if usb_nets and u in {str(x).strip().upper() for x in usb_nets}:
+        return True
+
+    for pair in (getattr(topology, "diff_pairs", None) or []) if topology is not None else []:
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            continue
+        p0, p1 = str(pair[0] or "").strip(), str(pair[1] or "").strip()
+        if raw not in (p0, p1) and u not in (p0.upper(), p1.upper()):
+            continue
+        if "USB" in u:
+            return True
+        return bool(re.search(r"(?:^|[_\-/])(?:DP\d*|DN\d*|DM\d*|D\+|D-)$", u))
+
+    if u in _USB_DIFF_EXACT or u.startswith("USB_D") or "USB_DP" in u or "USB_DM" in u:
+        return True
+    if "USB" in u and re.search(r"(?:DP|DM|D\+|D-|_P\d*$|_N\d*$)", u):
+        return True
+    return bool(re.search(r"(?:^|[_\-/])(?:DP\d*|DN\d*)$", u))

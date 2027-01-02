@@ -6,7 +6,7 @@ import re
 
 from tracecoach.model import BoardModel, KeepoutZone, SelectedTarget, StrategySpec
 from tracecoach.pcb.current import estimate_net_current_ma, trace_width_for_current, via_recommendation
-from tracecoach.pcb.roles import ROLE_LABELS, classify_net
+from tracecoach.pcb.roles import ROLE_LABELS, classify_net, is_usb_diff_net
 
 
 def _target_net(target: SelectedTarget) -> str:
@@ -276,15 +276,26 @@ def local_strategy(
         spec.avoid_sources = ["buck_sw", "xtal"]
 
     elif role == "usb_diff":
-        spec.min_width_mil = 10.0
-        spec.track_gap_mil = 8.0
-        spec.summary = "USB 差分对：10mil 线宽 / 8mil 间距、等长同层同参考面"
-        spec.explain_points = [
-            "等长同层：P/N 两根线同层并排走、保持等长（差分对内长度失配越小越好，尽量 <5mil），转弯成对对称补偿。",
-            "同参考面：全程参考同一连续地平面（建议线宽 10mil、对内间距 8mil 按板厂阻抗微调），不跨分割、避免 stub。",
-            "少换层、少打过孔；如必须换层，P/N 成对换层并在旁边放伴随地回流过孔。",
-            "远离晶振、Buck SW 节点、电感与其它高速时钟线，平行间距不足时加大隔离。",
-        ]
+        if is_usb_diff_net(net, topology):
+            spec.min_width_mil = 10.0
+            spec.track_gap_mil = 8.0
+            spec.summary = "USB 差分对：10mil 线宽 / 8mil 间距、等长同层同参考面"
+            spec.explain_points = [
+                "等长同层：P/N 两根线同层并排走、保持等长（差分对内长度失配越小越好，尽量 <5mil），转弯成对对称补偿。",
+                "同参考面：全程参考同一连续地平面（建议线宽 10mil、对内间距 8mil 按板厂阻抗微调），不跨分割、避免 stub。",
+                "少换层、少打过孔；如必须换层，P/N 成对换层并在旁边放伴随地回流过孔。",
+                "远离晶振、Buck SW 节点、电感与其它高速时钟线，平行间距不足时加大隔离。",
+            ]
+        else:
+            # 通用非 USB 差分对（如 RS-485_P/N、LVDS_P/N）：不硬套 USB 固定 10/8mil 经验值
+            spec.min_width_mil = 10.0
+            spec.track_gap_mil = 10.0
+            spec.summary = f"通用差分对 {net}：同层伴行、按目标差分阻抗定线宽/间距并核对等长（非 USB 10/8mil）"
+            spec.explain_points = [
+                "非 USB 差分说明：该网络属于通用差分对而非 USB D+/D-，线宽与对内间距应按目标差分阻抗（如 RS-485/CAN 120Ω、LVDS 100Ω）及板厂叠层介质参数计算，10mil 仅为信号初始线宽参考、间距 10mil 为占位初值需按阻抗重算。",
+                "等长同层：P/N 同层并排伴行、尽量等长（失配容差按信号边沿速率确定，可用 diff_skew_tol_mil 参数覆盖默认 5mil 参考容差），不跨地平面分割。",
+                "端接与拓扑匹配总线规范（如 RS-485 总线末端 120Ω 端接电阻），少换层、换层成对并配地回流过孔，远离晶振与 Buck SW。",
+            ]
         spec.avoid_sources = ["buck_sw", "xtal"]
 
     elif role == "xtal":

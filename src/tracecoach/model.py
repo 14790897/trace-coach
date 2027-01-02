@@ -167,6 +167,8 @@ class TopologyInfo:
     led_nets: dict[str, dict[str, Any]] = field(default_factory=dict)
     regulators: list[dict[str, Any]] = field(default_factory=list)
     roles_by_net: dict[str, str] = field(default_factory=dict)
+    # 明确属于 USB（含 Type-C USB2.0）差分对的网络名；未列入 diff_pairs 的通用 _P/_N 不在此列
+    usb_diff_nets: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -252,6 +254,8 @@ class InspectFinding:
     measured: str = ""
     expected: str = ""
     fix_polyline: list[Point] = field(default_factory=list)
+    # 结构化附加数据（如差分长度核对的 P/N 长度、skew、过孔数、连通标志等），便于 UI 与脚本消费
+    details: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

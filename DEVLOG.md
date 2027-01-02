@@ -154,5 +154,13 @@
 - 公开新建 [Issue #13](https://github.com/14790897/trace-coach/issues/13)（细间距器件扇出识别与扇出质量检查）与 [Issue #14](https://github.com/14790897/trace-coach/issues/14)（差分对内耦合间距偏差与换层/伴地回流对称检查），均挂 M3 里程碑；串行逐个实现，避免分支冲突。
 - 新增 `src/tracecoach/pcb/fanout.py`（纯标准库）：封装名或 pitch（≥8 脚且 ≤32mil）识别细间距器件；SMD 焊盘仅与同层 tracks 直接接触（PTH 可跨层），BGA 盘中孔与盘边过孔识别为过孔扇出；扇出局部铜图在「焊盘中心投影点」切分接触线段后做 Dijkstra（避免起点两端直连短接铜线长度），过孔桥接在所有铜线节点入齐后建立；区分 `unfanned` / `stub_long` / `neck_thin` / `ok` / `power_plane_only`；差分 P/N 对称扇出对比（一侧未扇、`stub` 差超容差、过孔数不对称 → `diff_fanout_asymmetry`）。
 - 接入：`inspect_tracks(..., include_fanout=False)` 可选参数（默认 False 保证既有输出 100% 不变）；CLI 新增 `python src/tracecoach/cli.py fanout --project ... [--refdes U1]`；`CoachApp.fanout_report` 与 `/api/fanout`（GET/POST 与 `/api/action` `fanout`）；非铜层叠加沿用通用 warning 标注。
-- 新增 `tests/test_fanout.py` **16 项测试**全过，并入 `run_cases.py` T3（T3 109 → **125 项**），全量离线测试 193 → **209 项全过**。
+- 新增 `tests/test_fanout.py` **16 项测试**全过，并入 `run_cases.py` T3（T3 109 → **125 项**），全量离线测试 193 → **209 项全过**（已通过 PR #15 合并为 `03e6aba`，Issue #13 自动关闭；GitHub CI 3.10/3.12 全绿）。
+
+### 3. 实现 Issue #14（差分间距与换层/伴地回流对称检查）
+- 新增 `src/tracecoach/pcb/diff_symmetry.py`（纯标准库）：复用 `diff_length.find_diff_pair` 与 `inspector` 的网名归属纪律（增量段无 `net` 只算本侧、伴生只接收显式伴生网名段）：
+  - `diff_spacing_mismatch`：同层、方向夹角 ≤12°、投影重叠 ≥40mil 且长度 ≥20mil 的平行段计算铜皮边到边间距，焊盘/起终点 35mil 豁免扇出段，累计平行重叠 ≥60mil 才评判，给出间距加权均值、目标值、偏差；
+  - `diff_via_asymmetry`：两侧均已布线时 P/N 过孔数不等或信号层集合不同报警；单侧未布给 `in_progress` info；
+  - `diff_missing_return_via`：信号换层过孔距最近 GND 过孔 >80mil（可配）报缺伴地提示；无 GND 过孔时在文案注明「全板无 GND 过孔可对照/铺铜未建模」。
+- 接入：`inspect_tracks(..., include_diff_geometry=False)` 默认关闭保底层兼容；`CoachApp.inspect_current` 开启 `include_diff_geometry=True`（非差分目标自动跳过，对现有 3V3/GND 测试零影响）；CLI 新增 `diff-check`；`CoachApp.diff_geometry_report` 与 `/api/diff-geometry`（GET/POST 及 `/api/action` `diff_geometry` / `diff-geometry`）。
+- 新增 `tests/test_diff_symmetry.py` **16 项测试**全过；T3 由 125 → **141 项**，全量离线 209 → **225 项全过**（含 L1 共 **230 个测试用例**）。
 

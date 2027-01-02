@@ -210,6 +210,39 @@ def cmd_fanout(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_diff_check(args: argparse.Namespace) -> int:
+    from tracecoach.eprj3.project import load_project
+    from tracecoach.pcb.diff_symmetry import inspect_diff_geometry
+
+    params: dict = {}
+    for key, val in (("gap_tol_mil", args.gap_tol_mil), ("target_gap_mil", args.target_gap_mil), ("return_via_max_dist_mil", args.return_via_dist_mil)):
+        if val is not None:
+            if val <= 0:
+                raise ValueError(f"{key} 必须为正数，收到 {val}")
+            params[key] = float(val)
+    pm = load_project(args.project, include_pcb=True, compute_ratslines=False)
+    board = pm.boards[0]
+    if args.peer_net and args.peer_net == args.net:
+        raise ValueError(f"--peer-net 不能与 --net 相同（均为 {args.net}）")
+    rep = inspect_diff_geometry(board, topology=pm.topology, net=args.net, peer_net=args.peer_net, params=params)
+    payload = rep.to_dict()
+    payload["ok"] = True
+    if args.json_out:
+        _write_json_file(args.json_out, payload)
+    if args.quiet_json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(rep.summary)
+        if rep.details.get("boundary_note"):
+            print("  边界说明：" + rep.details["boundary_note"])
+        for f in rep.findings:
+            if f.severity in ("warning", "error"):
+                print(f"  [{f.severity.upper()}] {f.code}: {f.message}")
+        if args.json_out:
+            print(f"\n差分对称报告 JSON 已写入：{os.path.abspath(args.json_out)}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="tracecoach",
@@ -256,6 +289,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_fanout.add_argument("--json-out", default=None, help="把扇出报告 JSON 写到指定文件")
     p_fanout.add_argument("--json", dest="quiet_json", action="store_true", help="只打印 JSON 到 stdout")
     p_fanout.set_defaults(func=cmd_fanout)
+
+    p_diff = sub.add_parser("diff-check", help="离线检查 USB/差分网络的内间距偏差、换层/过孔对称与伴地回流过孔")
+    p_diff.add_argument("--project", required=True, help=".eprj3 索引文件路径或包含它的工程目录")
+    p_diff.add_argument("--net", required=True, help="差分网络名（如 USB_DP）；非差分网络会提示跳过")
+    p_diff.add_argument("--peer-net", default=None, help="显式指定伴生网络名（缺省按差分配对自动查找）")
+    p_diff.add_argument("--gap-tol-mil", type=float, default=None, help="间距偏差容差 mil（默认 3）")
+    p_diff.add_argument("--target-gap-mil", type=float, default=None, help="目标边到边耦合间距 mil（默认 8）")
+    p_diff.add_argument("--return-via-dist-mil", type=float, default=None, help="伴地回流过孔最大距离 mil（默认 80）")
+    p_diff.add_argument("--json-out", default=None, help="把差分对称报告 JSON 写到指定文件")
+    p_diff.add_argument("--json", dest="quiet_json", action="store_true", help="只打印 JSON 到 stdout")
+    p_diff.set_defaults(func=cmd_diff_check)
     return ap
 
 

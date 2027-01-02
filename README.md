@@ -90,7 +90,7 @@ cd trace-coach
 python -m pip install -e .
 ```
 
-## 四、可运行测试案例（≥3 个，本仓库提供 5 组、100+ 测试用例）
+## 四、可运行测试案例（≥3 个，本仓库提供 5 组离线 + 1 组在线、共 198 个测试用例）
 
 所有测试脚本内部均会自动把 `src/` 加入 `sys.path`，因此**在仓库根目录直接执行下面命令即可**。
 
@@ -104,7 +104,7 @@ python scripts/run_cases.py --mode offline
 python scripts/run_cases.py --mode all
 ```
 
-运行后会在 `reports/` 下生成 `test-report-<mode>.json` 和 `test-report-<mode>.md`（含每组 PASS/FAIL、耗时、测试统计数和预期结果）。
+运行后会在 `reports/` 下生成 `test-report-<mode>.json` 和 `test-report-<mode>.md`（含每组 PASS/FAIL、耗时、测试统计数和预期结果）。当前离线 T1–T5 合计 **193 项全部 PASS**（T1=24、T2=11、T3=109、T4=23、T5=26），在线 L1 另有 **5 项**（合计 198 个用例；2027-01-01 录制的演示视频内现场数字为录制时点 149 项，此后新增了单引脚对端与差分等长核对及边界回归用例）。
 
 ### 启动交互指导窗口（`ui` 子命令，运行方式）
 
@@ -129,7 +129,7 @@ python src/tracecoach/cli.py ui --project examples/fixtures/sensor_node_faults -
 | --- | --- | --- | --- | --- |
 | **T1** | `.eprj3` V3 日志重放与解析单测 | `python tests/test_eprj3_parser.py` | 否 | `Ran 24 tests` → **OK**（24 项通过；覆盖 ticket 覆盖、墓碑剔除、旋转变换、跨线同名合并、离线飞线等） |
 | **T2** | 真实客户端生成工程的正常/故障对照测试 | `python tests/test_real_fixtures.py` | 否 | `Ran 11 tests` → **OK**（11 项通过：正常板 0 误报；故障板准确报出 `R2` 接到 `5V` 上拉与 `CC2` 缺 `5.1kΩ` 下拉；离线电源指导命中近端电容 `C4`；87 个焊盘 ID 唯一） |
-| **T3** | 几何路由、载流线宽、LLM 护栏与手画检查单测 | `python -m unittest tests.test_guidance tests.test_inspector tests.test_llm_offline tests.test_id_undo tests.test_pad_peer_guidance` | 否 | 65 项全部 **OK**（电流增大线宽单调增大、路径绕开异网障碍、单引脚自动解析同网飞线对端、LLM 输出非法/超时时自动回退且本地安全告警不被删、API Key 脱敏、撤销差集幂等） |
+| **T3** | 几何路由、载流线宽、LLM 护栏、手画检查与 USB/差分等长核对单测 | `python -m unittest tests.test_guidance tests.test_inspector tests.test_llm_offline tests.test_id_undo tests.test_pad_peer_guidance tests.test_diff_length` | 否 | **109 项全部 OK**（电流增大线宽单调增大、路径绕开异网障碍、单引脚自动解析同网飞线对端、Type-C `DP1/DN1` 与 `DP2/DN2` 分组不交叉配对、P/N 主干长度与 skew 精确计算、伴生未布/未连通归入进度提示不误报失配、手动 `peer_net` 与容差覆盖且不抹掉 I²C/电源安全策略、短线/跨层/十字交叉/孔盘偏轴/小重叠/密集 T 点等边界回归、LLM 抹不掉长度超差、超时降级与幂等撤销） |
 | **T4** | CLI 封装、安全护栏与叠加防重叠单测 | `python tests/test_eda_offline.py` | 否 | 23 项全部 **OK**（非本实例会话拒绝关闭、origin=user 保护、叠加无 NaN、标签互不重叠） |
 | **T5** | 交互窗口与 CLI 离线集成测试 | `python tests/test_ui_server.py` | 否 | **26 项全部 OK**（离线窗口模式完整交互、电流滑块、模拟画错 FAIL 并纠偏、落铜/虚拟撤销、事件推送开启时仅由真实事件触发画布读取、路由防目录穿越、CLI 子命令与 JSON 导出、原工程 SHA256 不变） |
 | **L1** | **在线嘉立创 CLI 端到端集成测试** | PowerShell：`$env:TRACECOACH_LIVE_EDA="1"; python tests/test_live_eda_cli.py`<br>bash：`TRACECOACH_LIVE_EDA=1 python tests/test_live_eda_cli.py` | **是** | 5 项全部 **OK**（约 50–70s：在 `sensor_node_good` 的**临时副本**上完成：①快照与选中 3V3 飞线 ②画布叠加网表零变化且截图 >10KB ③Coach 方案集成 ④落铜→回读增加→撤销回退 ⑤会话关闭、不碰用户会话、原工程哈希不变） |
@@ -142,13 +142,29 @@ python src/tracecoach/cli.py ui --project examples/fixtures/sensor_node_faults -
 
 ```powershell
 python scripts/demo_capture.py
+
+# 差分 P/N 长度失配识别 → 画布标注 → 等长补偿复检（真实客户端临时副本，串行单会话）
+python scripts/demo_diff_skew_capture.py
 ```
 
-生成 `docs/images/demo_01_guidance_500ma.png`、`demo_02_guidance_2000ma.png`、`demo_03_inspect_feedback.png` 及 `demo_evidence.json`。
+`demo_capture.py` 生成 `demo_01`～`demo_03` 与 `demo_evidence.json`；`demo_diff_skew_capture.py` 生成 `demo_04_diff_skew.png`、`demo_05_diff_skew_pass.png` 与 `demo_diff_evidence.json`（均在 `docs/images/`）。
+
+### USB / 差分等长（长度失配 skew）核对用法与边界（2027-01-02 新增）
+
+回答「USB 等长布线能识别吗？」：**Phase 1 已支持识别与纠偏提示**（自动识别差分对 + 已布铜线主干长度核对 + 交互窗口与原生画布标注），自动蛇形绕线生成属于 Phase 2（尚未交付，不夸大）。
+
+- **配对能力**：`analyze_topology` 输出 `topology.diff_pairs` 与 `usb_diff_nets`，支持 `USB_DP/DM`、`D+/D-`、`_P/_N`、Type-C 连接器 `DP1/DN1` 与 `DP2/DN2`（如 `Dp1/Dn1` 对应 A6/A7、`Dp2/Dn2` 对应 B6/B7，同组配对不交叉），以及 MCU 复用引脚名 `PA12/USB1DP`；已连线的 `N$` 自动网名可按引脚对配对，单脚悬空 `N$` 网络不误配。
+- **长度算法**：按端点容差建图，**严格层纪律**（同层线段在真实交点/T 投影/锚点投影精确切分；跨层只经同网过孔 barrel 或 PTH 金属孔盘桥接，SMD 焊盘严格限自身层；容差内端点缝合边按欧氏距离赋权），Dijkstra 求起点→终点**最短连通主干长度**。单段 `track` 或单焊盘点选自动取两侧各自的网络规范跨度（最远焊盘对/铜线直径），不拿本侧小段比伴生整网；支线与未接入起点的孤岛铜皮（按图连通分量计 `island_count`）分开统计；伴生未布或未布通时归入 `in_progress` 提示，绝不按 0mil 误报巨大失配。
+- **触发方式**：
+  - 自动：选中网络属于差分对时，`inspect_tracks` 自动附带 `diff_length_ok`（`ok`）或 `diff_length_mismatch`（`error` → `status='fail'`）或 `in_progress`（`info`）；参数 `diff_skew_tol_mil` 默认 `5.0mil`，可经参数覆盖（`inspect_tracks(..., diff_skew_tol_mil=10)` 或 `params={"diff_skew_tol_mil": 10}`）。
+  - 交互窗口手动指定伴生网络：左侧「长度对比伴生网络」输入框填伴生网络名（如 `I2C_SDA`）+「长度差容差 mil」，点「检查当前走线」即可对任意两根网络做长度对比（HTTP 对应 `POST /api/inspect {"peer_net": "...", "diff_skew_tol_mil": 5}`）。
+  - `Coach` 讲解 `explanation` 带 `【差分长度核对】`（自动差分对）或 `【长度对比核对】`（手动伴生网对比）结论，`cautions` **仅在超差时**追加长度失配提醒（正常/等长板 0 误报），LLM 返回空 warnings 也抹不掉超差提醒；手动 `peer_net` 只增加长度对比，**绝不改变** I²C/电源等原角色的线宽、去耦途经与安全告警。
+- **画布与 UI 展示**：非铜层（层 3）输出 `Skew 40.0mil > 5mil`、`P 460.0 / N 500.0mil` 标签与标记（不画遮挡铜皮的粗线），叠加前后 `pcb_Net.getNetlist()` 逐字一致；UI 报告卡展示 P/N 主干、容差、两侧过孔数与连通标志。
+- **诚实边界（非目标）**：长度按已布铜线几何总长估算，不含过孔 stub 等效长度、换层回流路径差异与介质传播速度差，不能替代嘉立创自带差分 DRC 与板厂阻抗核算；Phase 1 不自动生成蛇形补偿铜线，也不承诺对内耦合间距全程恒定。非 USB 的 `_P/_N`（如 RS-485）不硬套 USB 固定 `10mil/8mil` 文案，提示按目标差分阻抗（120Ω/100Ω 等）与叠层计算。
 
 ## 五、真实运行效果（嘉立创EDA 4.1.148 实拍画布）
 
-以下三张图全部由 `scripts/demo_capture.py` 通过 `lceda-pro` CLI 在真实客户端中渲染采集，测试工程为仓库内自带原创 `.eprj3` 工程 `examples/fixtures/sensor_node_good` 的临时副本：
+以下第 1–3 张图由 `scripts/demo_capture.py`（2027-01-01）、第 4–5 张图由 `scripts/demo_diff_skew_capture.py`（2027-01-02）通过 `lceda-pro` CLI 在真实客户端 **4.1.148** 中渲染采集，测试工程均为仓库内自带原创 `.eprj3` 工程 `examples/fixtures/sensor_node_good` 的临时副本：
 
 ### 1. 选中电源连接 → 先去耦电容 C4 再进 U1.24（500mA 负载）
 画布叠加层画出从 `U2` 电源端绕开 U1 本体、途经近端去耦电容 `C4` 再到 `U1.24` 的路径、圆环、箭头、①②③ 步骤与 `W>=20mil` 线宽标签：
@@ -164,6 +180,16 @@ python scripts/demo_capture.py
 用户手画走线被检查器判为 `fail`：检出 `thin_track`（线宽仅 8mil 不满足载流要求）与 `bypasses_decoupling`（`未经过 C4 焊盘`），画布直接在出错位置打叉并标注：
 
 ![手画错误走线检查反馈](docs/images/demo_03_inspect_feedback.png)
+
+### 4. USB/差分等长核对：P=460.0mil / N=500.0mil，Skew 40.0mil > 5mil → 画布告警
+2027-01-02 由 `scripts/demo_diff_skew_capture.py` 在嘉立创 4.1.148 **临时副本**（串行单 headless 会话，`save=False`）上采集：以 Type-C 座 J1 真实 USB2.0 D+/D- 网络 `J1.A6 (Dp1)`/`J1.A7 (Dn1)`（PCB 网名 `N$J1.A6`/`N$J1.A7`，脚本显式指定该网络对为差分核对对象），在板内开阔区（约 x 700~1000、y −750~−950mil，非直接从 J1 引脚拉线）画入一短一长两组 10mil 测试铜线；在线快照识别出 `diff_length_mismatch`，层 3 输出 `Skew 40.0mil > 5mil` 与 `P 460.0 / N 500.0mil`（叠加前后 `netlistUnchanged=true`）：
+
+![差分长度失配画布标注](docs/images/demo_04_diff_skew.png)
+
+### 5. 等长补偿后复检：P=500.0mil / N=500.0mil，Skew 0.0mil ≤ 5mil → PASS
+对较短侧补等长绕线后，在同一临时副本重新快照复检得到 `diff_length_ok` 且 `status='pass'`（层 3 标注 `Diff OK Skew 0.0mil <= 5mil`，`netlistUnchanged=true`）；脚本收尾经 **ID 差集与画布层 3 实测图元数双核验**确认叠加与测试铜线 0 残留、原工程文件 SHA256 全树不变（证据 JSON：[demo_diff_evidence.json](docs/images/demo_diff_evidence.json)）：
+
+![差分等长补偿后复检通过](docs/images/demo_05_diff_skew_pass.png)
 
 ## 六、原创测试工程说明（许可干净、来源可追溯）
 
@@ -192,7 +218,7 @@ python scripts/demo_capture.py
 
 ## 九、当前进度与后续里程碑
 
-当前已完成：离线 `.eprj3` 解析与拓扑、几何指导与手画检查、LLM 护栏与多协议适配器、嘉立创 CLI 画布桥接、**正式交互窗口 `ui/` 与 `cli.py`**、**4 家模型厂商实测**，以及离线 149 项（CI 全绿）+ 在线 5 项测试，并已完成真机演示视频。按目标验收表保守核算**加权完成度为 96%（核心目标全部完成，仅 G8 细飞线鼠标直接点选限制保守扣除 4%）**。后续将通过持续 PR 推进：画布鼠标选中自动跟随的更多场景实测、更多模型厂商与 8+ 样例扩充、事件驱动的边画自动纠偏开关，以及社区复现与反馈收集。
+当前已完成：离线 `.eprj3` 解析与拓扑（含 Type-C USB2.0 差分对分组配对）、几何指导与手画检查、**USB/差分长度失配（skew）识别与画布/窗口纠偏提示**、LLM 护栏与多协议适配器、嘉立创 CLI 画布桥接、**正式交互窗口 `ui/` 与 `cli.py`**、**4 家模型厂商实测**，以及离线 **193 项**（2027-01-02 实测全 PASS，CI 矩阵覆盖）+ 在线 **5 项**测试（2027-01-02 真机重跑全 PASS），并已完成真机演示视频。按目标验收表保守核算**加权完成度为 96%（核心目标全部完成，仅 G8 细飞线鼠标直接点选限制保守扣除 4%）**。后续将通过持续 PR 推进：差分长度失配的自动蛇形绕线补偿（Phase 2）、差分阻抗按叠层参数计算、更多模型厂商与 8+ 样例扩充、事件驱动的边画自动纠偏开关，以及社区复现与反馈收集。
 
 ## 十、演示视频
 

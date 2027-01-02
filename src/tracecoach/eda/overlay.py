@@ -423,20 +423,69 @@ def inspect_to_overlay_shapes(report: InspectReport, overlay_layer: int = 3) -> 
     strings: list[dict[str, Any]] = []
 
     findings = _field(report, "findings", []) or []
+    has_diff = isinstance(findings, (list, tuple)) and any(
+        str(_field(f, "code", "") or "") in ("diff_length_mismatch", "diff_length_ok") for f in findings
+    )
     if isinstance(findings, (list, tuple)):
-        for f in findings:
+        # 优先放置差分长度核对结论标签，避免在前面大量线宽/短路标签占满 30 条配额后被挤掉
+        ordered_findings = (
+            [f for f in findings if str(_field(f, "code", "") or "") in ("diff_length_mismatch", "diff_length_ok")]
+            + [f for f in findings if str(_field(f, "code", "") or "") not in ("diff_length_mismatch", "diff_length_ok")]
+        )
+        for f in ordered_findings:
+            raw_code_check = str(_field(f, "code", "") or "")
+            # 差分结论已给出整体长度核对结果时，跳过逐段重复的 width_ok 圆环/文字，避免堆叠遮挡走线
+            if has_diff and raw_code_check == "width_ok" and str(_field(f, "severity", "") or "").lower() == "ok":
+                continue
             pos = _clean_pt(_field(f, "position", None)) or (0.0, 0.0)
             x, y = pos
             sev = str(_field(f, "severity", "") or "").strip().lower()
 
             measured = _clean_label_text(_field(f, "measured", ""), 18)
-            code = _clean_label_text(_field(f, "code", ""), 18)
+            raw_code = str(_field(f, "code", "") or "")
+            code = _clean_label_text(raw_code, 18)
+            d = _field(f, "details", None)
+            d = d if isinstance(d, dict) else {}
             msg = _clean_label_text(_field(f, "message", ""), 18)
             base_label = measured or code or msg
 
             fix_pts = _clean_points(_field(f, "fix_polyline", []))
             if len(fix_pts) >= 2:
                 polylines.append(_poly(fix_pts, 18.0, layer))
+
+            if raw_code == "diff_length_mismatch":
+                # 差分长度失配：不画覆盖铜皮的粗线（让画布真实红铜走线可见），只画小标记 + 层 3 文字标签
+                lp = _clean_num(d.get("len_p_mil"), None)
+                ln = _clean_num(d.get("len_n_mil"), None)
+                sk = _clean_num(d.get("skew_mil"), None)
+                tv = _clean_num(d.get("diff_skew_tol_mil"), 5.0) or 5.0
+                p_pts = _clean_points(d.get("p_main_path") or [])
+                n_pts = _clean_points(d.get("n_main_path") or [])
+                r = 16.0
+                polylines.append(_poly([(x - r, y - r), (x + r, y + r)], 8.0, layer))
+                polylines.append(_poly([(x - r, y + r), (x + r, y - r)], 8.0, layer))
+                all_pts = p_pts + n_pts
+                lx = min(pt[0] for pt in all_pts) if all_pts else (x - 120.0)
+                ly_base = min(pt[1] for pt in all_pts) if all_pts else y
+                # 放在所有走线最低点下方（避开线框 24mil 避让边界），两行间距 105mil 防互推
+                y_row1 = ly_base - 118.0
+                y_row2 = y_row1 - 105.0
+                if sk is not None:
+                    strings.append(_string(lx, y_row1, f"Skew {sk:.1f}mil > {tv:g}mil", layer, font_size=40.0, line_width=6.0))
+                if lp is not None and ln is not None:
+                    strings.append(_string(lx, y_row2, f"P {lp:.1f} / N {ln:.1f}mil", layer, font_size=40.0, line_width=6.0))
+                continue
+
+            if raw_code == "diff_length_ok":
+                sk = _clean_num(d.get("skew_mil"), None)
+                p_pts = _clean_points(d.get("p_main_path") or [])
+                n_pts = _clean_points(d.get("n_main_path") or [])
+                all_pts = p_pts + n_pts
+                lx = min(pt[0] for pt in all_pts) if all_pts else x
+                ly_base = min(pt[1] for pt in all_pts) if all_pts else y
+                ok_lbl = f"Diff OK  Skew {sk:.1f}mil <= {(_clean_num(d.get('diff_skew_tol_mil'), 5.0) or 5.0):g}mil" if sk is not None else "Diff OK"
+                strings.append(_string(lx, ly_base - 118.0, ok_lbl, layer, font_size=40.0, line_width=6.0))
+                continue
 
             if sev == "error":
                 r = 20.0

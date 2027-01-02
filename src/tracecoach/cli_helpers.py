@@ -250,6 +250,7 @@ def build_project_summary(pm: ProjectModel) -> dict[str, Any]:
         "xtal_nets": list(topo.xtal_nets or []),
         "cc_pins": dict(topo.cc_pins or {}),
         "diff_pairs": [list(d) for d in (topo.diff_pairs or [])],
+        "usb_diff_nets": list(topo.usb_diff_nets or []),
         "ic_supply_pin_count": sum(len(v) for v in (topo.ic_supply_pins or {}).values()),
         "boards": boards_info,
         "warnings": warnings,
@@ -357,6 +358,9 @@ def format_project_summary_text(summary: dict[str, Any]) -> str:
         lines.append(
             f"PCB {b['name']}：焊盘 {b['pad_count']}、走线 {b['track_count']}、过孔 {b['via_count']}、飞线 {b['ratline_count']}"
         )
+    if summary.get("diff_pairs"):
+        pair_str = ", ".join(f"{p}/{n}" for p, n in summary["diff_pairs"])
+        lines.append(f"差分对（{len(summary['diff_pairs'])} 组）：{pair_str}")
     lines.append(f"电气告警项（{summary['warning_count']} 条）：")
     if summary["warnings"]:
         for w in summary["warnings"]:

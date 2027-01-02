@@ -58,6 +58,19 @@ function buildLlmParams() {
   return p;
 }
 
+function buildDiffPeerFields() {
+  const peerEl = $('diff-peer-net');
+  const tolEl = $('diff-skew-tol');
+  const out = {};
+  const peer = peerEl && peerEl.value ? peerEl.value.trim() : '';
+  if (peer) out.peer_net = peer;
+  if (tolEl && tolEl.value !== '') {
+    const tol = Number(tolEl.value);
+    if (Number.isFinite(tol) && tol > 0) out.diff_skew_tol_mil = tol;
+  }
+  return out;
+}
+
 function summarizeResponse(res) {
   const plan = (res && res.plan) || (res && res.state && res.state.plan) || null;
   const report = (res && res.report) || (res && res.state && res.state.report) || null;
@@ -182,12 +195,14 @@ function bindEvents() {
     runAction('模拟画错并检查', () => api.inspectTracks({
       simulated_bad: true,
       current_ma: Number(slider.value),
+      ...buildDiffPeerFields(),
     }), { refreshRatlinesAfter: true });
   });
 
   $('btn-inspect').addEventListener('click', () => {
     runAction('检查当前走线', () => api.inspectTracks({
       current_ma: Number(slider.value),
+      ...buildDiffPeerFields(),
     }));
   });
 

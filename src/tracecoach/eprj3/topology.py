@@ -7,6 +7,7 @@ from collections import defaultdict
 from typing import Any, Optional
 
 from tracecoach.model import BoardModel, ComponentInfo, TopologyInfo
+from tracecoach.pcb.roles import usb_pin_pos_neg_group
 
 # 阻值倍率
 _R_MULT = {
@@ -562,14 +563,25 @@ def analyze_topology(
     # 差分对识别（DP/DM、D+/D-、_P/_N 或连接器差分引脚名）
     diff_pairs: list[list[str]] = []
     seen_pair: set[tuple[str, str]] = set()
+    seen_unordered: set[tuple[str, str]] = set()
     usb_diff_nets: set[str] = set()
+
+    # 每个网络实际关联的原理图引脚数（用于区分「已连接布线」与「悬空单脚自动网 N$」）
+    net_pin_count: dict[str, int] = defaultdict(int)
+    for c in comps:
+        for p in c.pins:
+            n = _pin_net(c.refdes, p, pin_to_net)
+            if n:
+                net_pin_count[n] += 1
 
     def add_diff(pos: str, neg: str, is_usb: bool = False) -> None:
         if not pos or not neg or pos == neg:
             return
         key = (pos, neg)
-        if key not in seen_pair:
+        ukey = (min(pos, neg), max(pos, neg))
+        if key not in seen_pair and ukey not in seen_unordered:
             seen_pair.add(key)
+            seen_unordered.add(ukey)
             diff_pairs.append([pos, neg])
         if is_usb:
             usb_diff_nets.add(pos)
@@ -581,7 +593,19 @@ def analyze_topology(
         u = n.upper()
         partner = ""
         pos = ""
-        if u.endswith("_DP"):
+        is_usb_num = False
+        m_num = re.search(r"DP(\d+)$", u)
+        if m_num and (m_num.start() == 0 or u[m_num.start() - 1] in "_-/" or u[:m_num.start()].endswith("USB")):
+            # Type-C / USB2.0 多通道命名：DP1/DN1、DP2/DN2、USB_DP1/USB_DN1 等按编号配对
+            base = n[:m_num.start()]
+            grp = m_num.group(1)
+            for cand in (base + "DN" + grp, base + "dn" + grp, base + "Dn" + grp):
+                if cand in net_set_all:
+                    partner = cand
+                    break
+            pos = n
+            is_usb_num = True
+        elif u.endswith("_DP"):
             base = n[:-3]
             partner = base + "_DM" if base + "_DM" in net_set_all else base + "_dm"
             pos = n
@@ -598,23 +622,35 @@ def analyze_topology(
             partner = base + "-" if base + "-" in net_set_all else ""
             pos = n
         if pos and partner and partner in net_set_all:
-            # USB_DP/USB_DM/D+/D- 等归为 usb_diff；通用 _P/_N 差分对角色保持 signal
-            is_usb_role = ("USB" in u) or u.endswith("DP") or u.endswith("D+") or u in ("DP", "D+")
+            # USB_DP/USB_DM/D+/D-/DP1/DN1 等归为 USB 差分；通用 _P/_N 差分对角色保持 signal
+            is_usb_role = is_usb_num or ("USB" in u) or u.endswith("DP") or u.endswith("D+") or u in ("DP", "D+")
             add_diff(pos, partner, is_usb_role)
 
-    # 从引脚名补抓 USB D+/D- 对（支持自动命名网络）
+    # 从引脚名补抓 USB D+/D- 对（支持 DP1/DN1、DP2/DN2 分组配对与 N$ 自动命名已连线网络）
     for c in comps:
-        p_net: dict[str, str] = {}
+        buckets: dict[str, dict[str, str]] = {}
         for p in c.pins:
-            pname = str(p.pin_name or "").strip().upper().replace(" ", "")
+            info_pn = usb_pin_pos_neg_group(str(p.pin_name or ""))
+            if info_pn is None:
+                continue
+            kind, grp = info_pn
             net = _pin_net(c.refdes, p, pin_to_net)
-            if pname in ("USB_DP", "USBD+", "USB_D+", "DP", "D+") and net:
-                p_net["pos"] = net
-            elif pname in ("USB_DM", "USBD-", "USB_D-", "DM", "D-") and net:
-                p_net["neg"] = net
-        if "pos" in p_net and "neg" in p_net:
-            add_diff(p_net["pos"], p_net["neg"], True)
+            if not net or is_gnd(net):
+                continue
+            # 悬空引脚的 N$ 自动网只属于 1 个引脚，不能当成可用差分网络配对
+            if _is_auto_net(net) and max(net_pin_count.get(net, 0), len((nets or {}).get(net, []) or [])) < 2:
+                if board is None or sum(1 for bp in board.pads if bp.net == net) < 2:
+                    continue
+            slot = buckets.setdefault(grp, {})
+            slot.setdefault(kind, net)
+        def _grp_sort_key(g: str) -> tuple[int, int, str]:
+            return (0, 0, "") if g == "" else (1, int(g) if g.isdigit() else 0, g)
+        for grp in sorted(buckets.keys(), key=_grp_sort_key):
+            slot = buckets[grp]
+            if "pos" in slot and "neg" in slot:
+                add_diff(slot["pos"], slot["neg"], True)
     info.diff_pairs = diff_pairs
+    info.usb_diff_nets = sorted(usb_diff_nets)
 
     # 晶振网络
     xtal_set: set[str] = set()

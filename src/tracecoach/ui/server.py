@@ -631,6 +631,8 @@ class CoachApp:
             "decoupling_caps_by_net": {
                 k: list(v) for k, v in (self.topology.decoupling_caps_by_net or {}).items()
             },
+            "diff_pairs": [list(p) for p in (self.topology.diff_pairs or [])],
+            "usb_diff_nets": list(self.topology.usb_diff_nets or []),
         }
 
     def list_ratlines(self, net_filter: str | None = None, limit: int = 100) -> list[dict]:
@@ -870,6 +872,8 @@ class CoachApp:
         simulated_bad: bool = False,
         current_ma=None,
         extra_tracks=None,
+        peer_net=None,
+        diff_skew_tol_mil=None,
     ) -> dict:
         self._ensure_started()
         with self._lock:
@@ -877,6 +881,17 @@ class CoachApp:
             if self.target is None:
                 self.target = self._default_target_for_board(board)
             target_net = self.target.net or (self.target.nets[0] if self.target.nets else "")
+
+            if peer_net is not None and not isinstance(peer_net, str):
+                raise ValueError("peer_net 必须是字符串网络名")
+            peer_eff = peer_net.strip() if isinstance(peer_net, str) else ""
+            # 不做跨调用残留偷换：未显式传 peer_net（或传空字符串）即按自动差分对配对
+            if peer_eff and peer_eff == target_net:
+                raise ValueError(f"伴生对比网络不能与目标网络相同（均为 {target_net}）")
+            peer_arg = peer_eff or None
+
+            skew_raw = diff_skew_tol_mil if diff_skew_tol_mil is not None else self._guide_params.get("diff_skew_tol_mil")
+            skew_tol_eff = _positive_float(skew_raw, "diff_skew_tol_mil") if skew_raw is not None else None
 
             cur_ma: Optional[float] = None
             if current_ma is not None:
@@ -893,6 +908,7 @@ class CoachApp:
                 report = inspect_tracks(
                     board, self.target, tracks_to_check, self.topology,
                     min_width_mil=min_w_override, current_ma=cur_ma_eff,
+                    diff_skew_tol_mil=skew_tol_eff, peer_net=peer_arg,
                 )
                 note = f"按给定 extra_tracks 检查网络 {target_net}（{len(tracks_to_check)} 段）"
                 self._log(note)
@@ -924,6 +940,7 @@ class CoachApp:
                     report = inspect_tracks(
                         board, self.target, sim_tracks, self.topology,
                         min_width_mil=min_w_override, current_ma=cur_ma_eff,
+                        diff_skew_tol_mil=skew_tol_eff, peer_net=peer_arg,
                     )
                     self.last_receipt = {
                         "ok": True,
@@ -961,6 +978,7 @@ class CoachApp:
                     report = inspect_tracks(
                         live, self.target, new_tracks, self.topology,
                         min_width_mil=min_w_override, current_ma=cur_ma_eff,
+                        diff_skew_tol_mil=skew_tol_eff, peer_net=peer_arg,
                     )
                     self.last_receipt = {
                         "ok": True,
@@ -977,6 +995,7 @@ class CoachApp:
                 report = inspect_tracks(
                     board, self.target, tracks_to_check, self.topology,
                     min_width_mil=min_w_override, current_ma=cur_ma_eff,
+                    diff_skew_tol_mil=skew_tol_eff, peer_net=peer_arg,
                 )
                 if report.checked_track_count == 0:
                     report.summary = (
@@ -1488,8 +1507,52 @@ class CoachApp:
         # 检查结果标注（打叉 + 修正路径，同一 code 的标签只画一次避免堆叠）
         if self.report is not None and self._overlay_visible:
             fs_f = max(18.0, vw / 88.0)
+            # 差分长度核对：先画 P/N 实测主干折线（与画布非铜层叠加对应）
+            for f in self.report.findings:
+                if f.code not in ("diff_length_mismatch", "diff_length_ok") or not isinstance(f.details, dict):
+                    continue
+                for key, stroke in (("p_main_path", "#7c3aed"), ("n_main_path", "#0d9488")):
+                    pts_d = f.details.get(key) or []
+                    if len(pts_d) >= 2:
+                        d_str = " ".join(f"{float(p[0]):.2f},{-float(p[1]):.2f}" for p in pts_d)
+                        parts.append(
+                            f'<polyline points="{d_str}" fill="none" stroke="{stroke}" '
+                            f'stroke-width="{max(6.0, vw / 320.0):.2f}" stroke-opacity="0.75" stroke-linecap="round"/>'
+                        )
             labeled_codes: set[str] = set()
             for f in self.report.findings:
+                if f.code == "diff_length_mismatch" and isinstance(f.details, dict):
+                    px, py = float(f.position[0]), -float(f.position[1])
+                    rr = max(14.0, vw / 150.0)
+                    parts.append(
+                        f'<circle cx="{px:.2f}" cy="{py:.2f}" r="{rr * 1.5:.2f}" fill="#fff1f2" fill-opacity="0.92" stroke="#e11d48" stroke-width="3"/>'
+                    )
+                    parts.append(
+                        f'<path d="M {px - rr:.2f},{py - rr:.2f} L {px + rr:.2f},{py + rr:.2f} M {px + rr:.2f},{py - rr:.2f} L {px - rr:.2f},{py + rr:.2f}" '
+                        f'stroke="#e11d48" stroke-width="{max(4.0, rr * 0.3):.2f}" stroke-linecap="round"/>'
+                    )
+                    if "diff_length_mismatch" not in labeled_codes:
+                        labeled_codes.add("diff_length_mismatch")
+                        lp = f.details.get("len_p_mil", 0)
+                        ln = f.details.get("len_n_mil", 0)
+                        sk = f.details.get("skew_mil", 0)
+                        tv = f.details.get("diff_skew_tol_mil", 5)
+                        lbl = f"Skew {float(sk):.1f}mil > {float(tv):g}mil (P {float(lp):.1f} / N {float(ln):.1f})"
+                        parts.append(
+                            f'<text x="{px + rr * 2:.2f}" y="{py - rr * 2.2:.2f}" font-size="{fs_f:.1f}" fill="#be123c" font-weight="700" '
+                            f'font-family="system-ui, Microsoft YaHei, sans-serif" paint-order="stroke" stroke="#ffffff" stroke-width="6">{esc(lbl)}</text>'
+                        )
+                    continue
+                if f.code == "diff_length_ok":
+                    if "diff_length_ok" not in labeled_codes:
+                        labeled_codes.add("diff_length_ok")
+                        px, py = float(f.position[0]), -float(f.position[1])
+                        sk = float(f.details.get("skew_mil", 0)) if isinstance(f.details, dict) else 0.0
+                        parts.append(
+                            f'<text x="{px:.2f}" y="{py - fs_f * 1.8:.2f}" font-size="{fs_f:.1f}" fill="#15803d" font-weight="700" '
+                            f'text-anchor="middle" font-family="system-ui, Microsoft YaHei, sans-serif" paint-order="stroke" stroke="#ffffff" stroke-width="6">Diff OK Skew {sk:.1f}mil</text>'
+                        )
+                    continue
                 if f.severity not in ("error", "warning"):
                     continue
                 if f.fix_polyline and len(f.fix_polyline) >= 2:
@@ -1813,8 +1876,13 @@ class _CoachHandler(BaseHTTPRequestHandler):
                 extra_tracks = self._pick_body(body, "extra_tracks", "extraTracks")
                 if extra_tracks is not None and not isinstance(extra_tracks, list):
                     raise ValueError("extra_tracks 必须是列表")
+                peer_net = self._pick_body(body, "peer_net", "peerNet", "diff_peer_net")
+                skew_tol = self._pick_body(body, "diff_skew_tol_mil", "diffSkewTolMil")
+                if skew_tol is not None:
+                    _positive_float(skew_tol, "diff_skew_tol_mil")
                 res = self.app.inspect_current(
-                    simulated_bad=simulated_bad, current_ma=current_ma, extra_tracks=extra_tracks
+                    simulated_bad=simulated_bad, current_ma=current_ma, extra_tracks=extra_tracks,
+                    peer_net=peer_net, diff_skew_tol_mil=skew_tol,
                 )
                 self._send_json(200, res)
 
@@ -1900,10 +1968,15 @@ class _CoachHandler(BaseHTTPRequestHandler):
             et = self._pick_body(tmp_body, "extra_tracks", "extraTracks")
             if et is not None and not isinstance(et, list):
                 raise ValueError("extra_tracks 必须是列表")
+            skew_tol = self._pick_body(tmp_body, "diff_skew_tol_mil", "diffSkewTolMil")
+            if skew_tol is not None:
+                _positive_float(skew_tol, "diff_skew_tol_mil")
             res = self.app.inspect_current(
                 simulated_bad=bool(self._pick_body(tmp_body, "simulated_bad", "simulatedBad") or False),
                 current_ma=cm,
                 extra_tracks=et,
+                peer_net=self._pick_body(tmp_body, "peer_net", "peerNet", "diff_peer_net"),
+                diff_skew_tol_mil=skew_tol,
             )
         elif path == "/api/apply":
             res = self.app.apply_plan(save=bool(tmp_body.get("save", False)))
